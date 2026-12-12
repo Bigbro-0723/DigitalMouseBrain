@@ -125,12 +125,23 @@ _TEMPLATE = """<!doctype html>
  code { background: #f1f5f9; padding: 1px 4px; border-radius: 3px; word-break: break-all; }
  .note { font-size: 12px; color: #6b7280; }
  label.toggle { user-select: none; cursor: pointer; font-weight: 600; display: block; margin-bottom: 8px; }
+ .nav3d { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 10px 28px;
+   background: #eef2f7; border-bottom: 1px solid #dfe3e8; font-size: 13px; }
+ .nav3d a { color: #12263a; text-decoration: none; border-bottom: 1px solid #9fb3c8; }
+ .nav3d a:hover { border-bottom-color: #12263a; }
 </style></head>
 <body>
 <header>
   <h1>Reference brain - __NAME__ (<code>__ACRONYM__</code>)</h1>
   <div class="sub">Adult mouse | Allen CCF 2017 | __VOLUME__ mm3 | structure <code>__SID__</code> | v0.1 structure + v0.2 steady flow | built __BUILD__</div>
 </header>
+<nav class="nav3d">
+  <b>3D 视图 / 3D views</b>
+  <a href="brain3d.html">① 全脑结构 3D 骨架（点选脑区，Allen CCF 2017，50 µm）</a>
+  <a href="vessels3d.html">② 推断脑血管骨架（116 个脑区，measured/inferred 已分级）</a>
+  <a href="whole_brain_montage.png">③ 全脑三视图 PNG</a>
+  <span class="muted">全部离线自包含 HTML，无需网络、无需 API key</span>
+</nav>
 <main>
 <div>
   <section>
@@ -151,7 +162,7 @@ _TEMPLATE = """<!doctype html>
     <canvas id="wbslicecanvas" width="684" height="480" style="width:100%;height:auto;background:#121820;border-radius:6px;image-rendering:pixelated;display:block"></canvas>
     <p class="note" id="wbaxes"></p>
     <p class="note">Cyan tint/outline = SSp (24.3 mm³ of ~470 mm³ annotated brain). <b>Hover</b> a pixel for its structure, <b>click</b> to pin it. Voxel size 100 µm (down-sampled 10× from the 10 µm CCF volume for interactivity).</p>
-    <p class="note"><b>Scope:</b> the atlas is whole-brain (1332 x 800 x 1140 voxels = 13.2 x 8.0 x 11.4 mm). The <b>vasculature is local only</b> (one 610 x 610 x 660 µm block in SSp); no whole-brain vessel network is registered, so the vessel layer below cannot be overlaid on these slices.</p>
+    <p class="note"><b>Scope:</b> the atlas is whole-brain (1332 x 800 x 1140 voxels = 13.2 x 8.0 x 11.4 mm). The <b>measured</b> vasculature is local only (one 610 x 610 x 660 µm block in SSp), so it cannot be overlaid on these slices. A separate page carries the <a href="vessels3d.html">inferred whole-brain vascular scaffold</a> (116 regions, every record tagged inferred/assumed), and <a href="brain3d.html">a 3D structural skeleton</a> built from the same annotation volume.</p>
     <table id="wbpin"><tbody><tr><td colspan="2" class="muted">no structure pinned</td></tr></tbody></table>
   </section>
   <section>
@@ -451,5 +462,5 @@ def write_demo(con, out_path, region: str = DEFAULT_REGION) -> Path:
             .replace("__PAYLOAD__", json.dumps(payload)))
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html, encoding="utf-8")
+    out_path.write_text(html, encoding="utf-8", newline="\n")
     return out_path

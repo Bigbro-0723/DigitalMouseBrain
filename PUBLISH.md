@@ -151,7 +151,7 @@ git commit -m "Set copyright holder in LICENSE"
 按顺序查：
 
 1. Settings → Pages 的 Branch 是否为 `main`、文件夹是否为 **`/docs`**（不是 `/web`，GitHub 没有这个选项）；
-2. `git ls-files docs` 应能看到 `docs/index.html` 与 `docs/.nojekyll`；
+2. `git ls-files docs` 应能看到 `docs/index.html`、`docs/brain3d.html`、`docs/vessels3d.html` 与 `docs/.nojekyll`（清单见 `publish_web.py`）；
 3. 刚 Save 后需要等 1–3 分钟，且首次构建会显示 "Your site is live at …"；
 4. 若刚推上去就立刻访问，可能是 Pages 还没构建完，刷新即可。
 

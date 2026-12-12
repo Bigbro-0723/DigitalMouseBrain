@@ -1,0 +1,9 @@
+# Keep checkouts and commits on LF everywhere, so regenerated pages and scripts
+# produce byte-identical files on Windows, macOS and Linux.
+* text=auto eol=lf
+
+# Binary artefacts: never convert
+*.png binary
+*.npy binary
+*.nrrd binary
+*.sqlite binary

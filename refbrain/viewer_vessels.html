@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Reference Brain 3D — inferred vasculature</title>
+<style>
+  :root { --bg:#080c11; --panel:#111a24; --line:#22303f; --ink:#dce6f2; --dim:#8ea3bb;
+          --accent:#42d6c9; --artery:#ff6b6b; --vein:#5b9bff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font:13px/1.5 system-ui,"Segoe UI",sans-serif; overflow:hidden; }
+  #app { display:grid; grid-template-columns:1fr 380px; height:100%; }
+  #stage { position:relative; overflow:hidden; }
+  canvas { display:block; width:100%; height:100%; }
+  #hud { position:absolute; left:14px; top:12px; pointer-events:none; }
+  #hud h1 { font-size:15px; margin:0 0 3px; }
+  #hud .sub { color:var(--dim); font-size:11.5px; }
+  #badge { position:absolute; right:14px; top:56px; background:#3a2410; color:#ffcf8a;
+    border:1px solid #5a3a18; border-radius:6px; padding:6px 10px; font-size:11.5px; max-width:330px; }
+  #controls { position:absolute; left:14px; bottom:14px; background:rgba(17,26,36,.94);
+    border:1px solid var(--line); border-radius:8px; padding:9px 12px; width:330px; }
+  #controls .row { display:flex; align-items:center; gap:8px; margin:5px 0; }
+  #controls label { color:var(--dim); font-size:11.5px; width:74px; flex:none; }
+  #controls input[type=range] { flex:1; min-width:0; }
+  #controls select, #controls button { background:#182534; color:var(--ink);
+    border:1px solid var(--line); border-radius:5px; padding:3px 7px; font-size:12px; cursor:pointer; }
+  #controls .val { color:var(--accent); width:56px; text-align:right; flex:none;
+    font-variant-numeric:tabular-nums; font-size:11.5px; }
+  aside { background:var(--panel); border-left:1px solid var(--line); overflow-y:auto; padding:14px; }
+  aside h2 { font-size:11.5px; text-transform:uppercase; letter-spacing:.07em; color:var(--dim);
+    margin:0 0 7px; }
+  aside h2.de { margin-top:16px; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th,td { text-align:left; padding:3px 4px; border-bottom:1px solid #1b2634; vertical-align:top; }
+  th { color:var(--dim); font-weight:500; white-space:nowrap; }
+  code { background:#0b1420; padding:1px 4px; border-radius:3px; font-size:11px; }
+  .hint { color:var(--dim); font-size:11.5px; }
+  .pill { display:inline-block; padding:0 6px; border-radius:8px; font-size:10.5px; white-space:nowrap; }
+  .observed { background:#12463c; color:#7ff0d8; }
+  .derived  { background:#1d3a2c; color:#9fe8b8; }
+  .inferred { background:#243a5e; color:#a9c8ff; }
+  .assumed  { background:#4a3a12; color:#ffd98a; }
+  #regions div.r { padding:2px 3px; cursor:pointer; border-radius:4px; }
+  #regions div.r:hover, #regions div.r.on { background:#1a2635; color:var(--accent); }
+  .swatch { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:5px; }
+  #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    background:var(--bg); color:var(--dim); z-index:5; text-align:center; padding:0 40px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <div id="loading">正在生成推断血管网…</div>
+    <div id="hud">
+      <h1>Reference Brain — 推断脑血管骨架</h1>
+      <div class="sub" id="hudsub"></div>
+    </div>
+    <div id="badge">⚠ 这不是实测血管。全脑毛细血管几何从未被任何动物完整测量；这里每条血管都是
+      <b>inferred</b>（按规则生长）或 <b>assumed</b>（自由参数）。唯一实测几何是本项目 SSp 的
+      610×610×660 µm 双光子块，它只提供统计量。</div>
+    <div id="controls">
+      <div class="row">
+        <label>显示</label>
+        <select id="kindSel">
+          <option value="both">动脉 + 静脉</option>
+          <option value="artery">仅动脉</option>
+          <option value="vein">仅静脉</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>脑轮廓</label>
+        <input type="range" id="outlineA" min="0" max="100" value="30">
+        <span class="val" id="outlineV">30%</span>
+      </div>
+      <div class="row">
+        <label>粗细放大</label>
+        <input type="range" id="widthScale" min="1" max="80" value="9">
+        <span class="val" id="widthV">9×</span>
+      </div>
+      <div class="row">
+        <label>透明度</label>
+        <input type="range" id="alphaS" min="20" max="100" value="92">
+        <span class="val" id="alphaV">92%</span>
+      </div>
+      <div class="row">
+        <label>视角</label>
+        <button id="reset">重置</button>
+        <button id="spin">自动旋转</button>
+        <button id="top">背侧视</button>
+      </div>
+      <div class="hint">拖动旋转 · 滚轮缩放 · Shift/右键拖动平移 · 点血管或列表选脑区</div>
+    </div>
+  </div>
+  <aside>
+    <h2>选中脑区</h2>
+    <div id="sel"><span class="hint">在下方列表点击一个脑区，或在画面里点一条血管</span></div>
+    <h2 class="de">已建树的脑区（按体积）</h2>
+    <div id="regions" style="max-height:300px;overflow-y:auto"></div>
+    <h2 class="de">证据分级</h2>
+    <div id="prov"></div>
+    <h2 class="de">区域血流预测</h2>
+    <div id="cov"></div>
+  </aside>
+</div>
+<script>const DATA = /*__DATA__*/;</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const V = DATA.vessels;
+const REG = DATA.regions;
+const ORIG = V.origin_um, SP = V.spacing_um;
+const NV = V.n_vessels;
+const COT = 1 / Math.tan(Math.PI / 8);   // 1/tan(fov/2), fov = 45 deg
+
+function b64u8(b64) {
+  const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+async function inflate(b64) {
+  const u8 = b64u8(b64);
+  const s = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate'));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+function typed(b64, Ctor) {
+  // copy into a fresh buffer: the inflated ArrayBuffer byte offset is 0 but the
+  // length may not be a multiple of the element size
+  const u8 = b64 instanceof Uint8Array ? b64 : b64u8(b64);
+  const n = Math.floor(u8.length / Ctor.BYTES_PER_ELEMENT);
+  const out = new Ctor(n);
+  new Uint8Array(out.buffer).set(u8.subarray(0, n * Ctor.BYTES_PER_ELEMENT));
+  return out;
+}
+async function inflateTyped(b64, Ctor) { return typed(await inflate(b64), Ctor); }
+
+// ---------------------------------------------------------------- decode
+let posA, posB, rad, flow, kind, treeId, gen, regionColour;
+
+async function decode() {
+  const xyz = await inflateTyped(V.xyz_b64, Int16Array);
+  const ktg = await inflateTyped(V.kind_tree_gen_b64, Uint16Array);
+  const dia = await inflateTyped(V.diameter_b64, Uint16Array);
+  const fq = await inflateTyped(V.flow_b64, Int16Array);
+
+  posA = new Float32Array(NV * 3);
+  posB = new Float32Array(NV * 3);
+  rad = new Float32Array(NV);
+  flow = new Float32Array(NV);
+  kind = new Uint8Array(NV);
+  treeId = new Uint16Array(NV);
+  gen = new Uint16Array(NV);
+  regionColour = new Float32Array(NV * 3);
+
+  for (let i = 0; i < NV; i++) {
+    for (let k = 0; k < 3; k++) {
+      posA[i * 3 + k] = (ORIG[k] + xyz[i * 6 + k]) * SP;
+      posB[i * 3 + k] = (ORIG[k] + xyz[i * 6 + 3 + k]) * SP;
+    }
+    rad[i] = dia[i] / V.diameter_scale / 2;
+    kind[i] = ktg[i * 3];
+    treeId[i] = ktg[i * 3 + 1];
+    gen[i] = ktg[i * 3 + 2];
+    const s = fq[i];
+    flow[i] = Math.sign(s) * (Math.pow(10, Math.abs(s) / 200) - 1) / 1000;
+  }
+  // per-region tint: arteries get the region colour lifted towards red, veins
+  // towards blue, so a region stays recognisable across the two trees
+  for (let i = 0; i < NV; i++) {
+    const r = REG[treeId[i]] || { color: '#42d6c9' };
+    const hex = (r.color || '#42d6c9');
+    let cr = parseInt(hex.slice(1, 3), 16) / 255;
+    let cg = parseInt(hex.slice(3, 5), 16) / 255;
+    let cb = parseInt(hex.slice(5, 7), 16) / 255;
+    const isV = kind[i] === 1;
+    regionColour[i * 3]     = isV ? 0.28 + 0.35 * cb : 0.55 + 0.45 * cr;
+    regionColour[i * 3 + 1] = isV ? 0.42 + 0.30 * cg : 0.30 + 0.30 * cg;
+    regionColour[i * 3 + 2] = isV ? 0.85 : 0.32 + 0.35 * cb;
+  }
+}
+
+// ---------------------------------------------------------------- GL
+const canvas = el('gl');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+if (!gl) {
+  el('loading').textContent = '此浏览器不支持 WebGL2';
+  throw new Error('webgl2');
+}
+
+const VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aOpp;
+layout(location=2) in vec3 aCol;
+layout(location=3) in float aSide;
+layout(location=4) in float aRad;
+uniform mat4 uMVP; uniform vec2 uView; uniform float uWScale; uniform float uCot;
+uniform float uRefDist;
+out vec3 vCol;
+void main() {
+  vec4 p0 = uMVP * vec4(aPos, 1.0);
+  vec4 p1 = uMVP * vec4(aOpp, 1.0);
+  if (p0.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec2 s0 = p0.xy / p0.w * uView * 0.5;
+  vec2 s1 = p1.xy / max(p1.w, 1e-6) * uView * 0.5;
+  vec2 dir = s1 - s0;
+  if (dot(dir, dir) < 1e-8) dir = vec2(1.0, 0.0);
+  dir = normalize(dir);
+  vec2 nrm = vec2(-dir.y, dir.x);
+  // width is anchored to the whole-brain framing distance, so zooming in keeps
+  // vessels hairline instead of turning them into slabs
+  float w = aRad * uCot / uRefDist * uView.y * 0.5 * uWScale;
+  w = clamp(w, 0.55, 12.0);
+  vec2 off = nrm * aSide * w / (uView * 0.5);
+  gl_Position = vec4(p0.xy + off * p0.w, p0.z, p0.w);
+  vCol = aCol;
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vCol; uniform float uAlpha; out vec4 o;
+void main() { o = vec4(vCol, uAlpha); }`;
+
+const OVS = `#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uMVP; uniform float uSize; uniform float uAlpha;
+out float vA;
+void main() {
+  vec4 p = uMVP * vec4(aPos, 1.0);
+  gl_Position = p; gl_PointSize = uSize; vA = uAlpha;
+}`;
+const OFS = `#version 300 es
+precision highp float; in float vA; out vec4 o;
+void main() { o = vec4(0.42, 0.55, 0.70, vA); }`;
+
+const PVS = `#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uMVP; uniform float uSize;
+void main() { gl_Position = uMVP * vec4(aPos,1.0); gl_PointSize = uSize; }`;
+const PFS = `#version 300 es
+precision highp float; uniform vec4 uCol; out vec4 o;
+void main() { o = uCol; }`;
+
+function sh(t, s) {
+  const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x);
+  if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x));
+  return x;
+}
+function link(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+const prog = link(VS, FS);
+const oprog = link(OVS, OFS);
+const pprog = link(PVS, PFS);
+const U = {
+  mvp: gl.getUniformLocation(prog, 'uMVP'), view: gl.getUniformLocation(prog, 'uView'),
+  w: gl.getUniformLocation(prog, 'uWScale'), cot: gl.getUniformLocation(prog, 'uCot'),
+  ref: gl.getUniformLocation(prog, 'uRefDist'), alpha: gl.getUniformLocation(prog, 'uAlpha')
+};
+const OU = {
+  mvp: gl.getUniformLocation(oprog, 'uMVP'), size: gl.getUniformLocation(oprog, 'uSize'),
+  alpha: gl.getUniformLocation(oprog, 'uAlpha')
+};
+const PU = {
+  mvp: gl.getUniformLocation(pprog, 'uMVP'), size: gl.getUniformLocation(pprog, 'uSize'),
+  col: gl.getUniformLocation(pprog, 'uCol')
+};
+
+// ---------------------------------------------------------------- geometry
+const buffers = {};
+let nIndex = 0, nOutline = 0;
+
+function makeBuffer(target, data, usage) {
+  const b = gl.createBuffer();
+  gl.bindBuffer(target, b);
+  gl.bufferData(target, data, usage || gl.STATIC_DRAW);
+  return b;
+}
+
+function buildGeometry() {
+  const verts = NV * 4;
+  const P = new Float32Array(verts * 3), O = new Float32Array(verts * 3);
+  const C = new Float32Array(verts * 3), S = new Float32Array(verts);
+  const R = new Float32Array(verts);
+  for (let i = 0; i < NV; i++) {
+    for (let s = 0; s < 4; s++) {
+      const v = i * 4 + s;
+      const side = (s === 0 || s === 2) ? -1 : 1;
+      const useA = s < 2;
+      for (let k = 0; k < 3; k++) {
+        P[v * 3 + k] = useA ? posA[i * 3 + k] : posB[i * 3 + k];
+        O[v * 3 + k] = useA ? posB[i * 3 + k] : posA[i * 3 + k];
+        C[v * 3 + k] = regionColour[i * 3 + k];
+      }
+      S[v] = side;
+      R[v] = rad[i];
+    }
+  }
+  buffers.pos = makeBuffer(gl.ARRAY_BUFFER, P);
+  buffers.opp = makeBuffer(gl.ARRAY_BUFFER, O);
+  buffers.col = makeBuffer(gl.ARRAY_BUFFER, C);
+  buffers.side = makeBuffer(gl.ARRAY_BUFFER, S);
+  buffers.rad = makeBuffer(gl.ARRAY_BUFFER, R);
+  buffers.ibo = gl.createBuffer();
+  rebuildVisible();
+}
+
+async function buildOutline() {
+  const pts = await inflateTyped(DATA.outline.points_b64, Int16Array);
+  const n = Math.floor(pts.length / 3);
+  const P = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) P[i * 3 + k] = (ORIG[k] + pts[i * 3 + k]) * SP;
+  }
+  nOutline = n;
+  buffers.outline = makeBuffer(gl.ARRAY_BUFFER, P);
+}
+
+// ---------------------------------------------------------------- camera
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+                          a[0] * b[1] - a[1] * b[0]];
+const norm3 = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+function persp(f, asp, n, fa) {
+  const t = 1 / Math.tan(f / 2), o = new Float32Array(16);
+  o[0] = t / asp; o[5] = t; o[10] = (fa + n) / (n - fa); o[11] = -1;
+  o[14] = 2 * fa * n / (n - fa);
+  return o;
+}
+function lookAt(e, c, up) {
+  const z = norm3(sub3(e, c));
+  let u = up;
+  if (Math.abs(dot3(u, z)) > 0.999) u = [0, 0, 1];   // degenerate up vector
+  const x = norm3(cross3(u, z)), y = cross3(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -dot3(x, e), -dot3(y, e), -dot3(z, e), 1]);
+}
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k];
+    o[i * 4 + j] = s;
+  }
+  return o;
+}
+
+// CCF axis order is [AP, DV, ML] and DV = 0 is DORSAL, so model +Y points
+// VENTRAL: the camera up vector must be -Y for a dorsal-up view.
+const UP_DORSAL = [0, -1, 0];
+const g = V.grid_shape;
+const bmin = [0, 0, 0];
+const bmax = [g[0] * SP, g[1] * SP, g[2] * SP];
+const home = [(bmin[0] + bmax[0]) / 2, (bmin[1] + bmax[1]) / 2, (bmin[2] + bmax[2]) / 2];
+const target = home.slice();
+const bradius = Math.hypot(bmax[0] - bmin[0], bmax[1] - bmin[1], bmax[2] - bmin[2]) / 2;
+const cam = { yaw: 0.62, pitch: -0.30, dist: bradius * 2.4 };
+let spin = false, selectedTree = -1;
+
+function eyePos() {
+  return [target[0] + cam.dist * Math.cos(cam.pitch) * Math.sin(cam.yaw),
+          target[1] + cam.dist * Math.sin(cam.pitch),
+          target[2] + cam.dist * Math.cos(cam.pitch) * Math.cos(cam.yaw)];
+}
+function viewMatrix() {
+  return mul(persp(Math.PI / 4, canvas.width / Math.max(1, canvas.height),
+    bradius * 0.02, bradius * 40), lookAt(eyePos(), target, UP_DORSAL));
+}
+
+function resize() {
+  const d = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.max(1, Math.round(canvas.clientWidth * d));
+  canvas.height = Math.max(1, Math.round(canvas.clientHeight * d));
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+
+// ---------------------------------------------------------------- render
+let viewMode = 'both', outlineAlpha = 0.30, wScale = 9, alphaVal = 0.92;
+let nVisible = 0;
+
+function rebuildVisible() {
+  if (!buffers.ibo) return;
+  const keep = [];
+  for (let i = 0; i < NV; i++) {
+    if (selectedTree >= 0 && treeId[i] !== selectedTree) continue;
+    if (viewMode === 'artery' && kind[i] !== 0) continue;
+    if (viewMode === 'vein' && kind[i] !== 1) continue;
+    keep.push(i);
+  }
+  const I = new Uint32Array(keep.length * 6);
+  for (let j = 0; j < keep.length; j++) {
+    const b = keep[j] * 4, o = j * 6;
+    I[o] = b; I[o + 1] = b + 1; I[o + 2] = b + 2;
+    I[o + 3] = b + 1; I[o + 4] = b + 3; I[o + 5] = b + 2;
+  }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I, gl.DYNAMIC_DRAW);
+  nIndex = I.length;
+  nVisible = keep.length;
+}
+
+function bindVesselAttribs() {
+  const set = (buf, loc, n) => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 0, 0);
+  };
+  set(buffers.pos, 0, 3); set(buffers.opp, 1, 3); set(buffers.col, 2, 3);
+  set(buffers.side, 3, 1); set(buffers.rad, 4, 1);
+}
+
+function render() {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.031, 0.047, 0.067, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  const MVP = viewMatrix();
+
+  if (outlineAlpha > 0.01 && buffers.outline) {
+    gl.useProgram(oprog);
+    gl.uniformMatrix4fv(OU.mvp, false, MVP);
+    gl.uniform1f(OU.size, 1.6);
+    gl.uniform1f(OU.alpha, outlineAlpha * 0.85);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.outline);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.POINTS, 0, nOutline);
+  }
+
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(U.mvp, false, MVP);
+  gl.uniform2f(U.view, canvas.width, canvas.height);
+  gl.uniform1f(U.w, wScale);
+  gl.uniform1f(U.cot, COT);
+  gl.uniform1f(U.ref, bradius * 2.4);
+  gl.uniform1f(U.alpha, alphaVal);
+  bindVesselAttribs();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.ibo);
+  gl.drawElements(gl.TRIANGLES, nIndex, gl.UNSIGNED_INT, 0);
+
+  if (selectedTree >= 0) drawMarkers(MVP);
+
+  if (spin) { cam.yaw += 0.005; requestAnimationFrame(render); }
+}
+
+// inlets / outlets of the selected region, so a click has something to point at
+function drawMarkers(MVP) {
+  const r = REG[selectedTree];
+  if (!r) return;
+  const idx = [];
+  for (let i = 0; i < NV; i++) if (treeId[i] === selectedTree && gen[i] === 0) idx.push(i);
+  if (!idx.length) return;
+  const P = new Float32Array(idx.length * 6);
+  idx.forEach((i, j) => {
+    for (let k = 0; k < 3; k++) {
+      P[j * 6 + k] = posA[i * 3 + k];
+      P[j * 6 + 3 + k] = posB[i * 3 + k];
+    }
+  });
+  if (!buffers.marker) buffers.marker = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffers.marker);
+  gl.bufferData(gl.ARRAY_BUFFER, P, gl.DYNAMIC_DRAW);
+  gl.useProgram(pprog);
+  gl.uniformMatrix4fv(PU.mvp, false, MVP);
+  gl.uniform1f(PU.size, 9.0);
+  gl.uniform4f(PU.col, 1, 0.95, 0.45, 0.95);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.POINTS, 0, idx.length);
+}
+
+// ---------------------------------------------------------------- picking
+// Exact CPU pick: project every visible segment midpoint and take the nearest
+// one to the cursor. 55k segments cost well under a millisecond per click.
+function pick(px, py) {
+  const MVP = viewMatrix();
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  let bestTree = -1, bestD = 36, bestDepth = Infinity;
+  for (let i = 0; i < NV; i++) {
+    if (selectedTree >= 0 && treeId[i] !== selectedTree) continue;
+    if (viewMode === 'artery' && kind[i] !== 0) continue;
+    if (viewMode === 'vein' && kind[i] !== 1) continue;
+    const x = (posA[i * 3] + posB[i * 3]) * 0.5;
+    const y = (posA[i * 3 + 1] + posB[i * 3 + 1]) * 0.5;
+    const z = (posA[i * 3 + 2] + posB[i * 3 + 2]) * 0.5;
+    const cw = MVP[3] * x + MVP[7] * y + MVP[11] * z + MVP[15];
+    if (cw <= 1e-6) continue;
+    const cx = MVP[0] * x + MVP[4] * y + MVP[8] * z + MVP[12];
+    const cy = MVP[1] * x + MVP[5] * y + MVP[9] * z + MVP[13];
+    const sx = (cx / cw * 0.5 + 0.5) * w;
+    const sy = (1 - (cy / cw * 0.5 + 0.5)) * h;
+    const d = (sx - px) * (sx - px) + (sy - py) * (sy - py);
+    if (d < bestD || (d < bestD + 9 && cw < bestDepth)) {
+      bestD = d; bestDepth = cw; bestTree = treeId[i];
+    }
+  }
+  return bestTree;
+}
+
+// ---------------------------------------------------------------- panel
+const PILL = st => `<span class="pill ${st}">${st}</span>`;
+const fmt = (v, d) => (v === undefined || v === null) ? '—' : Number(v).toFixed(d === undefined ? 3 : d);
+
+function fitAll() {
+  target[0] = home[0]; target[1] = home[1]; target[2] = home[2];
+  cam.dist = bradius * 2.4;
+}
+
+// frame one region: centre on its vessel cloud and size the camera to it
+function focusRegion(i) {
+  let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  let n = 0;
+  for (let k = 0; k < NV; k++) {
+    if (treeId[k] !== i) continue;
+    n++;
+    for (let a = 0; a < 3; a++) {
+      for (const arr of [posA, posB]) {
+        const v = arr[k * 3 + a];
+        if (v < mn[a]) mn[a] = v;
+        if (v > mx[a]) mx[a] = v;
+      }
+    }
+  }
+  if (!n) return;
+  for (let a = 0; a < 3; a++) target[a] = (mn[a] + mx[a]) * 0.5;
+  const r = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 2;
+  cam.dist = Math.max(bradius * 0.06, r * 3.2);
+}
+
+function showProvenance() {
+  const p = DATA.provenance;
+  const m = p.measured, d = p.derived, a = p.assumed;
+  el('prov').innerHTML = `
+    <table>
+      <tr><td>${PILL('observed')}</td><td>仅 SSp 实测块：直径中位 ${m.diameter_median_um} µm
+        （${m.diameter_p05_um}–${m.diameter_p95_um} µm）、段长中位 ${m.segment_length_median_um} µm、
+        ${Math.round(m.segments_per_mm3)} 段/mm³、毛细管占比 ${m.capillary_fraction}</td></tr>
+      <tr><td>${PILL('derived')}</td><td>并行毛细管路径 ${Math.round(d.parallel_paths_per_mm3)} 条/mm³
+        ⇒ 参考流速 ${d.capillary_reference_velocity_mm_s} mm/s；穆雷入口直径 D=d_cap·n<sup>1/3</sup>；
+        树水力阻力 Ση(D)L/(K·D⁴)</td></tr>
+      <tr><td>${PILL('inferred')}</td><td>每条血管的走向与分叉：按规则生长，无一处是观测</td></tr>
+      <tr><td>${PILL('assumed')}</td><td>毛细管长度 ${a.capillary_length_um} µm、分叉角
+        ${a.branch_angle_mean_rad}±${a.branch_angle_sd_rad} rad、迂曲 σ=${a.tortuosity_sigma}、
+        路径/半径 ${a.path_to_radius_ratio}、红细胞压积 ${a.haematocrit}、压差
+        ${a.capillary_pressure_mmhg}/${a.outlet_pressure_mmhg} mmHg、区域 CBF</td></tr>
+    </table>
+    <div class="hint" style="margin-top:6px">${p.not_a_measurement}</div>
+    <div class="hint" style="margin-top:6px">${p.not_connected}</div>
+    <div class="hint" style="margin-top:6px">${p.flow_model}</div>`;
+}
+
+function showCoverageTable() {
+  const rows = REG.slice().sort((x, y) => y.volume_mm3 - x.volume_mm3).map(r => {
+    const pct = (r.coverage_fraction * 100);
+    const cls = pct < 0.005 ? '#ff9a9a' : pct < 0.05 ? '#ffd98a' : '#7ff0d8';
+    return `<tr><td>${r.acronym}</td><td>${fmt(r.volume_mm3, 2)}</td>
+      <td>${fmt(r.inlet_diameter_um, 1)}</td><td>${fmt(r.tree_flow_nl_min, 3)}</td>
+      <td>${fmt(r.radial_flow_nl_min, 1)}</td>
+      <td style="color:${cls}">${pct.toFixed(4)}%</td></tr>`;
+  }).join('');
+  el('cov').innerHTML = `<table>
+    <tr><th>脑区</th><th>mm³</th><th>入口 µm</th><th>树流量 nl/min</th>
+        <th>应达流量</th><th>覆盖</th></tr>${rows}</table>
+    <div class="hint" style="margin-top:6px">覆盖 = 按几何（穆雷直径 + 泊肃叶阻力）算出的树流量 ÷
+    按 CBF 推算的区域流量。骨架每个脑区只保留了 ${REG.length ? Math.round(REG[0].n_real_paths / Math.max(1, REG[0].n_leaf)) : '—'}
+    分之一量级的毛细管横截面，所以覆盖率只有百分之几是<b>符合预期</b>的：它正说明渲染出来的不是能
+    承载全脑血流的那张网，而是它的稀疏骨架。真实床的参考流速由覆盖以外的方式算出，可与观测的
+    0.3–1.0 mm/s 直接比对。</div>`;
+}
+
+function showRegion(i) {
+  selectedTree = i;
+  if (i < 0) {
+    el('sel').innerHTML = `<span class="hint">全局视图：${REG.length} 个脑区、
+      ${NV.toLocaleString()} 条推断血管段，覆盖 ${DATA.params.volume_covered_mm3} mm³
+      （全脑 ${DATA.params.total_brain_mm3} mm³）</span>`;
+    rebuildVisible(); fitAll(); render(); return;
+  }
+  focusRegion(i);
+  const r = REG[i];
+  el('sel').innerHTML = `<h3 style="margin:0 0 2px">${r.acronym}</h3>
+    <table>
+      <tr><th>体积</th><td>${fmt(r.volume_mm3, 3)} mm³ ${PILL('observed')}</td></tr>
+      <tr><th>假设 CBF</th><td>${r.cbf_ml_g_min} ml/g/min (${r.cbf_group}) ${PILL('assumed')}</td></tr>
+      <tr><th>应达流量</th><td>${fmt(r.radial_flow_nl_min, 2)} nl/min ${PILL('derived')}</td></tr>
+      <tr><th>树叶数</th><td>${r.n_leaf} 条（真实路径 ${Math.round(r.n_real_paths).toLocaleString()} 条）</td></tr>
+      <tr><th>入口直径</th><td>${fmt(r.inlet_diameter_um, 2)} µm ${PILL('derived')}</td></tr>
+      <tr><th>出口直径</th><td>${fmt(r.outlet_diameter_um, 2)} µm ${PILL('derived')}</td></tr>
+      <tr><th>树流量</th><td>${fmt(r.tree_flow_nl_min, 4)} nl/min ${PILL('inferred')}</td></tr>
+      <tr><th>覆盖率</th><td>${(r.coverage_fraction * 100).toFixed(5)}%（相对真实毛细管横截面）</td></tr>
+      <tr><th>骨架末端流速</th><td>${fmt(r.leaf_velocity_mm_s, 4)} mm/s ${PILL('inferred')}</td></tr>
+      <tr><th>真实床参考流速</th><td>${fmt(r.capillary_velocity_mm_s, 4)} mm/s ${PILL('derived')}</td></tr>
+      <tr><th>最大 Re</th><td>${fmt(r.max_reynolds, 4)}</td></tr>
+      <tr><th>总长</th><td>${fmt(r.total_length_um / 1000, 2)} mm</td></tr>
+      <tr><th>血管段</th><td>${r.n_vessels}</td></tr>
+      <tr><th>深度</th><td>${r.notes.depth} 代</td></tr>
+      <tr><th>血管几何</th><td>${PILL('inferred')}</td></tr>
+    </table>`;
+  rebuildVisible(); render();
+}
+
+function buildRegionList() {
+  el('regions').innerHTML = '<div class="r" data-i="-1">— 全部脑区 —</div>'
+    + REG.map((r, i) => `<div class="r" data-i="${i}">
+      <span class="swatch" style="background:${r.color || '#42d6c9'}"></span>${r.acronym}
+      <span class="hint">${fmt(r.volume_mm3, 2)} mm³ · ${r.n_vessels} 段</span></div>`).join('');
+  el('regions').addEventListener('click', e => {
+    const d = e.target.closest('.r');
+    if (!d) return;
+    for (const n of el('regions').querySelectorAll('.r.on')) n.classList.remove('on');
+    d.classList.add('on');
+    showRegion(parseInt(d.dataset.i, 10));
+  });
+}
+
+// ---------------------------------------------------------------- input
+el('kindSel').onchange = () => { viewMode = el('kindSel').value; rebuildVisible(); render(); };
+el('outlineA').oninput = () => {
+  outlineAlpha = +el('outlineA').value / 100;
+  el('outlineV').textContent = el('outlineA').value + '%';
+  render();
+};
+el('widthScale').oninput = () => {
+  wScale = +el('widthScale').value;
+  el('widthV').textContent = wScale + '×';
+  el('hudsub').textContent = el('hudsub').textContent.replace(/当前粗细 ×\d+/, '当前粗细 ×' + wScale);
+  render();
+};
+el('alphaS').oninput = () => {
+  alphaVal = +el('alphaS').value / 100;
+  el('alphaV').textContent = el('alphaS').value + '%';
+  render();
+};
+el('reset').onclick = () => {
+  cam.yaw = 0.62; cam.pitch = -0.30;
+  for (const n of el('regions').querySelectorAll('.r.on')) n.classList.remove('on');
+  showRegion(-1);
+};
+el('spin').onclick = () => { spin = !spin; if (spin) render(); };
+el('top').onclick = () => { cam.yaw = 0; cam.pitch = -1.45; render(); };
+
+let drag = null;
+canvas.addEventListener('pointerdown', e => {
+  drag = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 2, moved: false };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+  if (drag.pan) {
+    const s = cam.dist * 0.0018;
+    const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)];
+    target[0] -= dx * s * right[0];
+    target[2] -= dx * s * right[2];
+    target[1] += dy * s;
+  } else {
+    cam.yaw -= dx * 0.008;
+    cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + dy * 0.008));
+  }
+  drag.x = e.clientX; drag.y = e.clientY;
+  render();
+});
+canvas.addEventListener('pointerup', e => {
+  if (drag && !drag.moved) {
+    const rect = canvas.getBoundingClientRect();
+    const ti = pick(e.clientX - rect.left, e.clientY - rect.top);
+    if (ti >= 0) {
+      const nodes = el('regions').querySelectorAll('.r');
+      for (const n of nodes) n.classList.remove('on');
+      showRegion(ti);
+      const hit = el('regions').querySelector(`.r[data-i="${ti}"]`);
+      if (hit) { hit.classList.add('on'); hit.scrollIntoView({ block: 'nearest' }); }
+    }
+  }
+  drag = null;
+});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  cam.dist *= Math.exp(e.deltaY * 0.0012);
+  cam.dist = Math.max(bradius * 0.03, Math.min(bradius * 16, cam.dist));
+  render();
+}, { passive: false });
+
+// ---------------------------------------------------------------- boot
+async function boot() {
+  try {
+    await decode();
+    buildGeometry();
+    await buildOutline();
+  } catch (err) {
+    el('loading').textContent = '生成失败：' + err.message;
+    throw err;
+  }
+  resize();
+  buildRegionList();
+  showProvenance();
+  showCoverageTable();
+  showRegion(-1);
+  el('hudsub').textContent = `${REG.length} 个脑区 · ${NV.toLocaleString()} 条血管段 · `
+    + `${DATA.params.spacing_um} µm 网格 · 当前粗细 ×${wScale}（相对全脑取景）`;
+  el('loading').remove();
+  render();
+}
+window.addEventListener('resize', () => { if (buffers.outline) { resize(); render(); } });
+boot();
+</script>
+</body>
+</html>

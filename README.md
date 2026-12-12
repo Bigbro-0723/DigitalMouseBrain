@@ -18,10 +18,13 @@ python scripts/run_acceptance.py        # v0.1 三项验收（第三条：断网
 python scripts/verify_solver.py         # v0.2 解析解验证（6 项）
 python scripts/run_flow.py              # v0.2 两组边界条件，写入 flow_* 表
 python scripts/run_acceptance_v02.py    # v0.2 四项验收
-python -m unittest discover -s tests    # 42 个测试
+python -m unittest discover -s tests    # 85 个测试
 python -m refbrain.cli atlas --slices 6 # 全脑图谱元数据（加 --png 重渲染三视图）
 python -m refbrain.cli demo --out data/derived/demo.html   # 6.1 MB 离线演示（全脑图谱 + 结构/血流）
 python -m refbrain.cli atlas --png --slices 12            # 重新渲染全脑三视图 PNG
+python scripts/build_3d.py                                 # docs/brain3d.html 全脑 3D 结构骨架（3.65 MB）
+python scripts/build_vessels_3d.py --min-mm3 1 --limit 120 --budget-vessels 60000
+                                                           # docs/vessels3d.html 推断脑血管骨架（0.55 MB）
 ```
 
 > 顺序注意：`build_reference.py` 会重建数据库，之后需要再跑 `run_flow.py` 才能恢复血流结果。
@@ -36,7 +39,7 @@ python -m refbrain.cli atlas --png --slices 12            # 重新渲染全脑�
 | [data/derived/demo.html](data/derived/demo.html) | 离线单文件：全脑图谱（可切平面/切片、悬停查询、点击锁定）+ 非血管问答 + 血管层（结构 / 血流 A / 血流 B）+ 缺口 + 许可 |
 | [data/derived/acceptance_report.json](data/derived/acceptance_report.json) · [acceptance_v02.json](data/derived/acceptance_v02.json) | 验收实测 |
 | [data/derived/solver_verification.json](data/derived/solver_verification.json) · [flow_report.json](data/derived/flow_report.json) | 解析解验证 · 血流运行与敏感性 |
-| [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) · [METHOD.md](docs/METHOD.md) · [FLOW_MODEL.md](docs/FLOW_MODEL.md) · [REPRODUCE.md](docs/REPRODUCE.md) | 来源许可 · 结构方法 · 血流模型 · 复现 |
+| [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) · [METHOD.md](docs/METHOD.md) · [FLOW_MODEL.md](docs/FLOW_MODEL.md) · [MESH3D.md](docs/MESH3D.md) · [REPRODUCE.md](docs/REPRODUCE.md) | 来源许可 · 结构方法 · 血流模型 · **3D 骨架与推断血管** · 复现 |
 | [PUBLISH.md](PUBLISH.md) · [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) | 打开与发布到 GitHub 的完整步骤 · 第三方数据许可（**必读**） |
 
 ## 能做什么（一句话版）
@@ -47,6 +50,8 @@ python -m refbrain.cli atlas --png --slices 12            # 重新渲染全脑�
 4. **查缺口**：每个结构 × 5 种模态的覆盖状态，`not_covered` 明确写出"缺什么、阻碍什么"。
 5. **算血流**（v0.2）：在同一张网络上跑稳态 Poiseuille + Pries–Secomb 黏度，得到每段流量/方向/流速，并给出节点守恒残差与两组边界条件的敏感性。
 6. **离线复现**：断网重建、无 API key、无 GPU。
+7. **看 3D 骨架**（v0.1+）：[docs/brain3d.html](docs/brain3d.html) 从 Allen CCF 2017 标注体直接抽面，50 µm 分辨率、765,799 个面、129 个可点选结构，点一下即进入该脑区的结构/连接/血管/缺口面板。这是未来胶质细胞与跨脑区连接可视化的接缝。
+8. **看推断血管网**（v0.2+）：[docs/vessels3d.html](docs/vessels3d.html) 116 个脑区各长一棵穆雷定律树 + 镜像静脉树，共 55,656 段。每条数据都带 observed / derived / inferred / assumed 标签，覆盖率与压力边界全部写出来。详见 [docs/MESH3D.md](docs/MESH3D.md)。
 
 
 ## 全脑结构图 vs 局部血管图（重要）
@@ -56,14 +61,17 @@ python -m refbrain.cli atlas --png --slices 12            # 重新渲染全脑�
 | 层 | 覆盖范围 | 证据 |
 |---|---|---|
 | 结构（图谱） | **全脑** 13.2 × 8.0 × 11.4 mm，1327 个结构、672 个在标注体中有体素 | Allen CCF 2017 10 µm 标注体，全量摄入 |
+| 结构（3D） | **全脑**，50 µm 边界网格，129 个 ≥1 mm³ 结构可点选 | 同一标注体，`refbrain/mesh3d.py` 抽面 |
 | 投射 | 全脑靶区，但**注射起点仅 SSp**（3 个实验） | Allen Mouse Brain Connectivity Atlas |
-| 血管 | **局部** 610 × 610 × 660 µm（占全脑体积约 0.05%） | Boas2014 双光子块，Amira 追踪 |
+| 血管（实测） | **局部** 610 × 610 × 660 µm（占全脑体积约 0.05%） | Boas2014 双光子块，Amira 追踪 |
+| 血管（推断） | **全脑** 116 区、316.3 / 506.1 mm³（62%）、55,656 段 | 由实测块统计量 + 穆雷定律 + 泊肃叶阻力生长，全部标记 inferred/assumed |
 | 细胞、液体区室 | 无 | `coverage = not_covered` |
 
-没有全脑血管网的**数据**原因（不是没做）：
+没有全脑血管网的**实测**原因（不是没做）：
 - 开源可下载的全脑小鼠血管图（GB 级体素）在预算与许可上都不满足；可用的 Gagnon/VAN 数据集托管在 Google Drive，本机网络不可达（已实测超时）。
 - 即使拿到体素图，还需要配准进 CCF 才能与图谱叠加；本项目拒绝在没有变换依据时做叠加（见 `registration` 表）。
-- 因此血管层只保留一个真实块，并明确标注 `region_level_only`。
+- 因此**实测**血管层只保留一个真实块，并明确标注 `region_level_only`；**推断**网络单独成一页，从不冒充实测。
+- 推断网络内部**没有被连接起来**：没有任何公开数据给出全脑血管连通拓扑，所以也没有编造这类边。
 
 演示页第 0 栏就是全脑结构图，第 2 栏才是局部血管，两者不叠加，只在 SSp 名称层面关联。
 
@@ -78,7 +86,7 @@ python -m refbrain.cli atlas --png --slices 12            # 重新渲染全脑�
 | 构建 | 5.5–7.4 s / 峰值内存 9286 MB（10 µm 标注数组 4.8 GB 为主） |
 | 网络统计 | 4870 段 / 4088 节点 / 150.69 mm / 直径 4.0–31.9 µm（中位 6.12）/ 5 个连通分量 |
 | 全脑图谱 | 1327 结构 / 672 个在标注体中有体素 / 13.2 × 8.0 × 11.4 mm / 42% 体素已标注；三视图 + 4 张 PNG，渲染耗时 6.6 s |
-| 测试 | **42/42 通过**（其中 10 个专门验证全脑方向与切片打包） |
+| 测试 | **85/85 通过**（10 个专门验证全脑方向与切片打包，11 个验证 3D 网格编码，32 个验证推断血管与流量） |
 
 ## v0.2 实测（已通过）
 
