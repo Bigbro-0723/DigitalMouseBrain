@@ -39,79 +39,76 @@ python -m http.server 8000 --directory web
 
 ## 三、发到 GitHub
 
-前提：你已有 GitHub 账号。**本机当前没有安装 git**（已核实 `git` 不在 PATH，`gh` 也未安装），所以先装一个。
+前提：你已有 GitHub 账号。
 
-### 第 1 步：安装 git
+### 当前进度（本轮已完成）
 
-任选一种：
+| 步骤 | 状态 |
+|---|---|
+| 安装 git | ✅ 已装 **2.56.1**（`C:\Program Files\Git\cmd\git.exe`） |
+| 配置提交身份 | ✅ 仓库内 `user.name = Wayne Young`、`user.email = 1596813447@qq.com` |
+| 初始化仓库并首次提交 | ✅ commit `500cee7`，40 个文件、11.83 MB |
+| 验证提交内容 | ✅ 已 clone 到临时目录复核：无 `data/raw/`、无 `__pycache__`，`demo.html` 与 `web/index.html` 字节一致，无需数据即可通过 `tests/test_ids.py` |
+| 在 GitHub 建仓库 | ⬜ **需要你操作**（下面第 1 步） |
+| 推送到 GitHub | ⬜ **需要你的账号授权**（下面第 2 步） |
+| 开启 GitHub Pages | ⬜ 下面第 3 步 |
 
-```powershell
-# 推荐：winget（Windows 11 自带）
-winget install --id Git.Git -e --source winget
-```
+> 每次新开终端如果提示找不到 `git`，先执行：
+> `$env:Path = "C:\Program Files\Git\cmd;" + $env:Path`
+> 或者关掉终端重开（安装程序已把 git 写进系统 PATH，重开即可生效）。
 
-或从 <https://git-scm.com/download/win> 下载安装包，全程默认下一步即可。
-
-装完**关掉并重开终端**，确认：
-
-```powershell
-git --version
-```
-
-### 第 2 步：填写提交身份（只需一次）
-
-```powershell
-git config --global user.name "你的名字"
-git config --global user.email "你的GitHub邮箱"
-git config --global init.defaultBranch main
-```
-
-### 第 3 步：在 GitHub 网页上建空仓库
+### 第 1 步：在 GitHub 网页上建空仓库
 
 1. 打开 <https://github.com/new>
 2. Repository name：例如 `reference-brain`
-3. 选 **Public**（Pages 免费；若选 Private，Pages 需要付费计划）
+3. 选 **Public**（Pages 免费；Private 的 Pages 需要付费计划）
 4. **不要**勾选 “Add a README file / .gitignore / license”（仓库里已有）
-5. 点 Create repository，记下页面给的地址，形如 `https://github.com/<你>/reference-brain.git`
+5. 点 Create repository，记下地址，形如 `https://github.com/<你>/reference-brain.git`
 
-### 第 4 步：本地初始化并推送
+### 第 2 步：添加 remote 并推送
 
-在项目根目录执行（把 `<你>` 和 `<仓库名>` 换掉）：
+把 `<你>` 和 `<仓库名>` 换成实际值：
 
 ```powershell
 cd "E:\RESEARCH\projects\Brain Dynamic Simulation"
-
-git init
-git add .
-git status                 # 先看一眼要提交什么，确认没有 data/raw 与 __pycache__
-git commit -m "Reference brain v0.1 (structure) + v0.2 (steady flow)"
-git branch -M main
 git remote add origin https://github.com/<你>/<仓库名>.git
 git push -u origin main
 ```
 
-推送时会弹出浏览器让你登录 GitHub（或要求 Personal Access Token）。**不要把 token 写进任何文件。**
+首次推送会弹出浏览器让你登录 GitHub。**不要把 token 写进任何文件。**
 
-### 第 5 步：开启网页托管（GitHub Pages）
+如果提示 `src refspec main does not match any`，说明当前分支名不是 main，执行 `git branch -M main` 再推。
+
+### 第 3 步：开启网页托管（GitHub Pages）
 
 仓库页面 → **Settings** → 左侧 **Pages** → Source 选 **Deploy from a branch** → Branch 选 **main**、文件夹选 **`/web`** → Save。
 
-约 1 分钟后，网址是：
+约 1 分钟后网址为：
 
 ```
 https://<你>.github.io/<仓库名>/
 ```
 
+（本轮已用本地 HTTP 服务模拟过同样的托管方式：`200`、6.07 MB、0.27 s，页面与交互均正常。）
+
 ### 提交前请确认这几点
 
-| 检查 | 期望 |
-|---|---|
-| `data/raw/` 是否被忽略 | `.gitignore` 已排除；`git status` 里不应出现 `annotation_10.nrrd` 等 |
-| `__pycache__/` | 已排除 |
-| `data/derived/` | 默认全部忽略，**只保留** `demo.html` 与 `whole_brain_montage.png`（`.gitignore` 里用 `!` 放行） |
-| 仓库体积 | 约 6 MB（主要是 `web/index.html` 与 `demo.html` 各 6 MB，同内容） |
-| 许可证占位符 | `LICENSE` 里的 `<YOUR NAME>` 需要改成你的名字 |
-| 血管数据许可 | 已在 `THIRD_PARTY_DATA.md` 标注为不明确；数据本身不进仓库，但公开发布前建议先联系作者 |
+| 检查 | 期望 | 当前 |
+|---|---|---|
+| `data/raw/` 是否被忽略 | `.gitignore` 已排除；`git status` 里不应出现 `annotation_10.nrrd` 等 | ✅ 不在跟踪列表 |
+| `__pycache__/` | 已排除 | ✅ 不在跟踪列表 |
+| `data/derived/` | 默认全部忽略，**只保留** `demo.html` 与 `whole_brain_montage.png` | ✅ 只跟踪这 2 个 |
+| 仓库体积 | 约 12 MB | ✅ 11.83 MB |
+| 许可证占位符 | `LICENSE` 里的 `<YOUR NAME>` 需要改成你的名字 | ⚠️ **待改** |
+| 血管数据许可 | 已在 `THIRD_PARTY_DATA.md` 标注为不明确；数据本身不进仓库 | ✅ 数据未入库 |
+
+改 LICENSE 后补一个提交：
+
+```powershell
+notepad LICENSE                                   # 把 <YOUR NAME> 改成 Wayne Young
+git add LICENSE
+git commit -m "Set copyright holder in LICENSE"
+```
 
 ### 如果想让仓库更小
 
