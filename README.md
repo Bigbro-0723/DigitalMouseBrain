@@ -4,6 +4,22 @@
 
 不新增动物实验、不还原某一只动物、不需要 API key 或 GPU；首次取数据后完全离线可复现。
 
+## 同步到 GitHub
+
+```powershell
+.\scripts\sync_github.ps1                  # 发布 docs/ → 提交 → 推送（30 秒）
+.\scripts\sync_github.ps1 -Rebuild         # 先重建 3D 页面再推送（约 70 秒）
+.\scripts\sync_github.ps1 -Message "..."   # 自定义提交信息
+.\scripts\sync_github.ps1 -WhatIf          # 只打印将要做什么
+```
+
+脚本只提交该公开的东西：`data/raw/` 与大部分 `data/derived/` 仍在 `.gitignore` 里。
+首次推送若报 `could not read Username`，在你自己的终端跑一次 `git push origin main`
+并在弹出的浏览器里登录，凭据会缓存进 Git Credential Manager，之后脚本无需交互。
+
+> GitHub Pages 只需在仓库里开一次：Settings → Pages → Source `Deploy from a branch`
+> → Branch `main` / folder **`/docs`**。（GitHub 只提供 `/ (root)` 和 `/docs` 两个选择。）
+
 ## 快速开始
 
 ```powershell
