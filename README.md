@@ -8,7 +8,7 @@
 
 ```powershell
 # 只想看页面：双击 data/derived/demo.html 即可（自包含单文件，断网可用）
-# 或本地起服务（推荐分享）：python -m http.server 8000 --directory web  ->  http://localhost:8000/
+# 或本地起服务（推荐分享）：python -m http.server 8000 --directory docs  ->  http://localhost:8000/
 
 python scripts/fetch_data.py            # ~34 MB，3 个输入，写 manifest + sha256
 python scripts/build_reference.py       # ~6 s，峰值内存 ~9.3 GB，产出 SQLite

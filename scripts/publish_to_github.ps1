@@ -175,11 +175,11 @@ Write-Host "  ============================================================" -For
 Write-Host "   1. open   $webHost/$slug/settings/pages"
 Write-Host "   2. Source : Deploy from a branch"
 Write-Host "   3. Branch : main"
-Write-Host "   4. Folder : /web        <-- important, not / (root)"
+Write-Host "   4. Folder : /docs       <-- important, GitHub only offers / and /docs"
 Write-Host "   5. Save, wait ~1 min, then open:"
 Write-Host "        $pagesUrl" -ForegroundColor Yellow
 Write-Host ""
-Write-Host "  web/index.html is a self-contained single file, so it behaves the"
+Write-Host "  docs/index.html is a self-contained single file, so it behaves the"
 Write-Host "  same offline (double-click web\index.html) and on Pages."
 Write-Host ""
 

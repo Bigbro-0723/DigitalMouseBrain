@@ -48,7 +48,7 @@ python -m http.server 8000 --directory web
 | 安装 git | ✅ **2.56.1**（`C:\Program Files\Git\cmd\git.exe`） |
 | 配置提交身份 | ✅ `Wayne Young` / `1596813447@qq.com` |
 | 初始化仓库并提交 | ✅ 分支 `main`、2 个 commit、40 个文件、11.83 MB |
-| 验证提交内容 | ✅ 已 clone 复核：无 `data/raw/`、无 `__pycache__`、`demo.html` 与 `web/index.html` 字节一致 |
+| 验证提交内容 | ✅ 已 clone 复核：无 `data/raw/`、无 `__pycache__`、`demo.html` 与 `docs/index.html` 字节一致 |
 | 在 GitHub 建仓库 | ⬜ **你来操作（第 1 步）** |
 | 推送 | ⬜ **你来执行（第 2 步）** —— 需要浏览器登录授权，工具面板里做不了 |
 | 开启 GitHub Pages | ⬜ 第 3 步 |
@@ -90,12 +90,16 @@ git push -u origin main
 
 ### 第 3 步：开启 GitHub Pages
 
-仓库页面 → **Settings** → 左侧 **Pages** → Source 选 **Deploy from a branch** → Branch 选 **main**、文件夹选 **`/web`** → Save。
+仓库页面 → **Settings** → 左侧 **Pages** → Source 选 **Deploy from a branch** → Branch 选 **main**、文件夹选 **`/docs`** → Save。
+
+> ⚠️ GitHub 的 "Deploy from a branch" **只提供两个文件夹：`/ (root)` 和 `/docs`**，没有 `/web`。
+> 网页文件因此放在 `docs/index.html`（由 `python scripts/publish_web.py` 生成，与 `data/derived/demo.html` 字节一致）。
+> 若想放根目录：把 `docs/index.html` 移到仓库根目录，然后选 `/ (root)`。
 
 约 1 分钟后网址为：
 
 ```
-https://<你的用户名>.github.io/reference-brain/
+https://<你的用户名>.github.io/<仓库名>/
 ```
 
 （本轮已用本地 HTTP 服务模拟过同样的托管方式：`200`、6.07 MB、0.27 s，页面与交互均正常。）
@@ -130,7 +134,10 @@ git commit -m "Set copyright holder in LICENSE"
 
 ### 如果想让仓库更小
 
-`web/index.html` 与 `data/derived/demo.html` 内容相同（各约 6 MB）。可以只保留一个：删掉 `web/`、把 Pages 的文件夹改成 `/`（根目录）并在根目录放 `index.html`；或保留 `web/` 而在 `.gitignore` 里去掉 `!data/derived/demo.html`。
+`docs/index.html` 与 `data/derived/demo.html` 内容相同（各约 6 MB，共 12 MB）。可以只保留一个：
+
+- 删掉 `docs/index.html`，把 Pages 文件夹改成 `/ (root)` 并在根目录放 `index.html`；或
+- 在 `.gitignore` 里去掉 `!data/derived/demo.html`，让 Pages 直接指向别处（需要 GitHub Actions 工作流）。
 
 ## 四、常见问题
 
@@ -141,7 +148,15 @@ git commit -m "Set copyright holder in LICENSE"
 把 `demo.html` 单独拷过去即可，它是自包含的。要跑构建/求解则需要 Python ≥3.10 + numpy，并按 `docs/REPRODUCE.md` 下载数据。
 
 **Q：Pages 打开后是 404？**
-检查 Settings → Pages 的分支与文件夹是否选成了 `main` + `/web`，且 `web/index.html` 确实提交成功（`git ls-files web` 应能看到它）。
+按顺序查：
+
+1. Settings → Pages 的 Branch 是否为 `main`、文件夹是否为 **`/docs`**（不是 `/web`，GitHub 没有这个选项）；
+2. `git ls-files docs` 应能看到 `docs/index.html` 与 `docs/.nojekyll`；
+3. 刚 Save 后需要等 1–3 分钟，且首次构建会显示 "Your site is live at …"；
+4. 若刚推上去就立刻访问，可能是 Pages 还没构建完，刷新即可。
+
+**Q：有没有更省事的办法，不用选文件夹？**
+有：把 `docs/index.html` 复制到仓库根目录并命名为 `index.html`，然后 Pages 选 `/ (root)`。代价是根目录多一个 6 MB 文件。
 
 **Q：能不能不放血管数据？**
 可以。删掉 `scripts/fetch_data.py` 里第 3 个 `SOURCES` 条目，血管层与 v0.2 将无法构建，但全脑图谱与投射问答仍然可用——`coverage` 会把 vasculature 标成 `not_covered`。

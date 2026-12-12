@@ -1,8 +1,13 @@
-"""Copy the demo page to web/ as index.html so it can be served by GitHub Pages.
+"""Copy the demo page to docs/ as index.html so GitHub Pages can serve it.
 
 Run:  python scripts/publish_web.py
-Writes: web/index.html  (a byte-identical copy of data/derived/demo.html)
-        web/.nojekyll   (stop Jekyll from touching the file)
+
+GitHub Pages' "Deploy from a branch" only offers two folders: `/ (root)` and
+`/docs`. Publishing into `docs/` is therefore the only supported way to keep the
+page out of the repository root without switching to a GitHub Actions workflow.
+
+Writes: docs/index.html  (byte-identical copy of data/derived/demo.html)
+        docs/.nojekyll   (stop Jekyll from touching the 6 MB HTML file)
 """
 from __future__ import annotations
 
@@ -12,19 +17,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "data" / "derived" / "demo.html"
-WEB = ROOT / "web"
+DOCS = ROOT / "docs"
 
 
 def main() -> int:
     if not SRC.exists():
         print(f"missing {SRC}\nrun: python -m refbrain.cli demo", file=sys.stderr)
         return 1
-    WEB.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(SRC, WEB / "index.html")
-    (WEB / ".nojekyll").write_text("", encoding="utf-8")
-    size = (WEB / "index.html").stat().st_size
-    print(f"wrote web/index.html ({size/1e6:.2f} MB)")
-    print("GitHub Pages -> Settings -> Pages -> branch: main, folder: /web")
+    DOCS.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(SRC, DOCS / "index.html")
+    (DOCS / ".nojekyll").write_text("", encoding="utf-8")
+    size = (DOCS / "index.html").stat().st_size
+    print(f"wrote docs/index.html ({size/1e6:.2f} MB)")
+    print("GitHub Pages -> Settings -> Pages -> branch: main, folder: /docs")
+    print("Pages URL: https://<user>.github.io/<repo>/")
     return 0
 
 
