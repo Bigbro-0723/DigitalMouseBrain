@@ -4,6 +4,16 @@
 
 不新增动物实验、不还原某一只动物、不需要 API key 或 GPU；首次取数据后完全离线可复现。
 
+## 在线浏览
+
+| 页面 | 地址 |
+|---|---|
+| 总览（SSp 结构 + v0.2 稳态血流） | https://bigbro-0723.github.io/DigitalMouseBrain/ |
+| **全脑 3D：结构骨架 + 推断血管** | https://bigbro-0723.github.io/DigitalMouseBrain/brain3d.html |
+| 全脑三视图 PNG | https://bigbro-0723.github.io/DigitalMouseBrain/whole_brain_montage.png |
+
+浏览器需支持 WebGL2（Chrome/Edge 80+、Firefox 113+、Safari 16.4+）。页面是单文件自包含的，首次打开会下载 4 MB 并本地解码约 1.3 s，之后不联网也能用。
+
 ## 同步到 GitHub
 
 ```powershell
