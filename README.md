@@ -50,8 +50,8 @@ python scripts/build_vessels_3d.py --min-mm3 1 --limit 120 --budget-vessels 6000
 4. **查缺口**：每个结构 × 5 种模态的覆盖状态，`not_covered` 明确写出"缺什么、阻碍什么"。
 5. **算血流**（v0.2）：在同一张网络上跑稳态 Poiseuille + Pries–Secomb 黏度，得到每段流量/方向/流速，并给出节点守恒残差与两组边界条件的敏感性。
 6. **离线复现**：断网重建、无 API key、无 GPU。
-7. **看 3D 骨架**（v0.1+）：[docs/brain3d.html](docs/brain3d.html) 从 Allen CCF 2017 标注体直接抽面，50 µm 分辨率、765,799 个面、129 个可点选结构，点一下即进入该脑区的结构/连接/血管/缺口面板。这是未来胶质细胞与跨脑区连接可视化的接缝。
-8. **看推断血管网**（v0.2+）：[docs/vessels3d.html](docs/vessels3d.html) 116 个脑区各长一棵穆雷定律树 + 镜像静脉树，共 55,656 段。每条数据都带 observed / derived / inferred / assumed 标签，覆盖率与压力边界全部写出来。详见 [docs/MESH3D.md](docs/MESH3D.md)。
+7. **看 3D 骨架**（v0.1+）：[docs/brain3d.html](docs/brain3d.html) 从 Allen CCF 2017 标注体直接抽面，50 µm 分辨率、765,799 个面、223 个可点选结构，点一下即进入该脑区的结构/连接/血管/缺口面板。可沿任意角度剖切（冠状/水平/矢状 + 偏转 + 位置 + 薄层），剖面面板列出命中的结构。这是未来胶质细胞与跨脑区连接可视化的接缝。
+8. **看推断血管网**（v0.2+）：[docs/vessels3d.html](docs/vessels3d.html) 116 个脑区各自**在自身标注掩膜内**长一棵穆雷定律树 + 镜像静脉树（98.3% 端点落在本脑区内，等价球生长只有 13.8%），共 55,656 段，因此皮层里也有血管。同样支持任意角度剖切/薄层，并报出当前剖面切到多少段血管。每条数据都带 observed / derived / inferred / assumed 标签，覆盖率与压力边界全部写出来。详见 [docs/MESH3D.md](docs/MESH3D.md)。
 
 
 ## 全脑结构图 vs 局部血管图（重要）
@@ -64,7 +64,7 @@ python scripts/build_vessels_3d.py --min-mm3 1 --limit 120 --budget-vessels 6000
 | 结构（3D） | **全脑**，50 µm 边界网格，129 个 ≥1 mm³ 结构可点选 | 同一标注体，`refbrain/mesh3d.py` 抽面 |
 | 投射 | 全脑靶区，但**注射起点仅 SSp**（3 个实验） | Allen Mouse Brain Connectivity Atlas |
 | 血管（实测） | **局部** 610 × 610 × 660 µm（占全脑体积约 0.05%） | Boas2014 双光子块，Amira 追踪 |
-| 血管（推断） | **全脑** 116 区、316.3 / 506.1 mm³（62%）、55,656 段 | 由实测块统计量 + 穆雷定律 + 泊肃叶阻力生长，全部标记 inferred/assumed |
+| 血管（推断） | **全脑** 116 区、316.3 / 506.1 mm³（62%）、55,656 段，生长在各自标注掩膜内 | 由实测块统计量 + 穆雷定律 + 泊肃叶阻力生长，全部标记 inferred/assumed |
 | 细胞、液体区室 | 无 | `coverage = not_covered` |
 
 没有全脑血管网的**实测**原因（不是没做）：

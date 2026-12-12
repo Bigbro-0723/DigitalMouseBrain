@@ -66,6 +66,10 @@ def region_table(index: np.ndarray, con, spacing_um: float, min_volume_mm3: floa
         mask = index == lab
         pts = np.argwhere(mask)
         cen = pts.mean(axis=0)
+        # the centroid of a thin or curved layer can fall outside the label, so
+        # grow from the label voxel closest to it instead
+        d2 = ((pts - cen) ** 2).sum(axis=1)
+        anchor = pts[int(np.argmin(d2))]
         picked.append({
             "region_id": f"RB:STR:CCF2017:{lab}",
             "allen_id": int(lab),
@@ -75,6 +79,7 @@ def region_table(index: np.ndarray, con, spacing_um: float, min_volume_mm3: floa
             "volume_mm3": round(vol_mm3, 4),
             "n_voxels": int(mask.sum()),
             "centroid_um": tuple(float(x) * spacing_um for x in cen),
+            "anchor_um": tuple(float(x) * spacing_um for x in anchor),
             "bbox_voxels": (tuple(int(x) for x in pts.min(axis=0)),
                             tuple(int(x) for x in pts.max(axis=0))),
             "radius_um": (3.0 * vol_mm3 * 1e9 / (4.0 * math.pi)) ** (1.0 / 3.0),
@@ -185,6 +190,29 @@ def _region_payload(tree) -> dict:
     }
 
 
+def region_points(regions: list[dict], spacing_um: float, origin_um) -> dict:
+    """One anchor point per region, quantised like the vessels.
+
+    Used by the viewer to answer "which regions does this section cut through"
+    without needing the full annotation volume in the browser.
+    """
+    n = len(regions)
+    arr = np.zeros((n, 4), dtype=np.int16)
+    for i, r in enumerate(regions):
+        anc = r.get("anchor_um") or r["centroid_um"]
+        for k in range(3):
+            arr[i, k] = int(round((anc[k] - origin_um[k]) / spacing_um))
+        arr[i, 3] = int(r["allen_id"] % 4096)     # stable per-region tag
+    raw = np.ascontiguousarray(arr, dtype="<i2").tobytes()
+    return {
+        "n_points": int(n),
+        "spacing_um": spacing_um,
+        "origin_um": [float(x) for x in origin_um],
+        "points_b64": base64.b64encode(zlib.compress(raw, 9)).decode("ascii"),
+        "order": [r["acronym"] for r in regions],
+    }
+
+
 def build(con, derived_dir, out_path, min_volume_mm3: float = 4.0, limit: int = 40,
           budget_vessels: int = 40000, spacing_um: float = 50.0) -> dict:
     derived_dir = Path(derived_dir)
@@ -198,7 +226,8 @@ def build(con, derived_dir, out_path, min_volume_mm3: float = 4.0, limit: int = 
     regions = region_table(idx, con, spacing_um=spacing_um,
                            min_volume_mm3=min_volume_mm3, limit=limit,
                            exclude_ancestors=("fiber tracts", "ventricular systems"))
-    built = vs.build_all(regions, budget_vessels=budget_vessels)
+    built = vs.build_all(regions, budget_vessels=budget_vessels, index=idx,
+                         spacing_um=spacing_um)
     packed = pack_vessels(built["trees"], spacing_um, grid_shape, origin_um)
 
     provenance = {
@@ -233,6 +262,7 @@ def build(con, derived_dir, out_path, min_volume_mm3: float = 4.0, limit: int = 
     body = {
         "vessels": packed,
         "outline": brain_outline(idx, spacing_um, origin_um),
+        "region_points": region_points(regions, spacing_um, origin_um),
         "regions": [_region_payload(t) for t in built["trees"]],
         "provenance": provenance,
         "params": {

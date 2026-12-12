@@ -278,6 +278,81 @@ class OutlineTests(unittest.TestCase):
         self.assertTrue(np.all(pts < 16))
 
 
+class MaskAwareGrowthTests(unittest.TestCase):
+    """The tree must follow the region's real shape, not a sphere around it."""
+
+    @staticmethod
+    def _volume():
+        v = np.zeros((40, 40, 40), dtype=np.uint32)
+        v[8:32, 8:32, 8:32] = 5            # a 24^3 voxel cube at 50 um = 1.2 mm
+        return v
+
+    @staticmethod
+    def _sheet():
+        v = np.zeros((60, 60, 60), dtype=np.uint32)
+        v[6:54, 28:32, 6:54] = 7           # 48 x 4 x 48 voxels = 2.4 x 0.2 x 2.4 mm sheet
+        return v
+
+    def _build(self, volume, label, n_leaf=32):
+        mask = vs.RegionMask(volume == label, 50.0)
+        pts = np.argwhere(volume == label)
+        cen = pts.mean(axis=0) * 50.0
+        d2 = ((pts - pts.mean(axis=0)) ** 2).sum(axis=1)
+        anchor = pts[int(np.argmin(d2))] * 50.0
+        return vs.build_region_tree("R", "T", len(pts) * 125e-9, tuple(cen), 400.0,
+                                    n_leaf, 3, 1.0, "default", mask=mask,
+                                    anchor_um=tuple(anchor)), mask
+
+    def test_most_endpoints_stay_inside_the_label(self):
+        tree, mask = self._build(self._volume(), 5)
+        inside = sum(1 for v in tree.vessels if mask.inside(np.asarray(v.b)))
+        frac = inside / len(tree.vessels)
+        self.assertGreater(frac, 0.95, f"only {frac:.1%} of endpoints inside the region")
+
+    def test_tree_fills_a_thin_sheet_without_leaving_it(self):
+        tree, mask = self._build(self._sheet(), 7, n_leaf=16)
+        zs = [v.b[1] for v in tree.vessels]
+        # the sheet is 4 voxels = 200 um thick in DV, so the tree must not escape it
+        self.assertLessEqual(max(zs) - min(zs), 200.0 + 60.0)
+        inside = sum(1 for v in tree.vessels if mask.inside(np.asarray(v.b)))
+        self.assertGreater(inside / len(tree.vessels), 0.9)
+        # and it should run along the sheet, not collapse to a stub
+        self.assertGreater(tree.total_length_um, 2000.0)
+
+    def test_growth_axis_is_the_longest_one(self):
+        tree, _ = self._build(self._sheet(), 7, n_leaf=16)
+        span = np.ptp(np.array([v.a for v in tree.arterial]), axis=0)
+        self.assertGreater(span[0] + span[2], 4 * max(span[1], 200.0))
+
+    def test_every_segment_has_positive_length_so_resistance_is_finite(self):
+        tree, _ = self._build(self._volume(), 5, n_leaf=16)
+        self.assertTrue(all(v.length_um > 0.0 for v in tree.vessels))
+        self.assertGreater(vs._tree_resistance(tree.arterial), 0.0)
+        self.assertGreater(tree.tree_flow_nl_min, 0.0)
+
+    def test_region_table_anchor_lies_inside_the_label(self):
+        index = np.zeros((20, 20, 20), dtype=np.uint32)
+        index[4:16, 4:16, 4:16] = 111      # cube
+        index[4, 4:16, 4:16] = 0           # carve a notch so the centroid is still inside
+        rows = v3.region_table(index, _FakeCon(), spacing_um=50.0, min_volume_mm3=0.0)
+        row = next(r for r in rows if r["allen_id"] == 111)
+        ax, ay, az = (int(round(c / 50.0)) for c in row["anchor_um"])
+        self.assertEqual(int(index[ax, ay, az]), 111)
+
+    def test_anchor_handles_a_centroid_outside_the_label(self):
+        # a thin C shape: its centroid falls in the notch, outside the label
+        index = np.zeros((30, 30, 30), dtype=np.uint32)
+        index[5:25, 5:9, 5:25] = 222
+        index[5:25, 21:25, 5:25] = 222
+        index[5:9, 5:25, 5:25] = 222
+        rows = v3.region_table(index, _FakeCon(), spacing_um=50.0, min_volume_mm3=0.0)
+        row = next(r for r in rows if r["allen_id"] == 222)
+        cx, cy, cz = (int(round(c / 50.0)) for c in row["centroid_um"])
+        self.assertEqual(int(index[cx, cy, cz]), 0)          # centroid is outside
+        ax, ay, az = (int(round(c / 50.0)) for c in row["anchor_um"])
+        self.assertEqual(int(index[ax, ay, az]), 222)        # anchor is inside
+
+
 class _FakeCon:
     """Minimal stand-in for sqlite3.Connection used by region_table."""
 

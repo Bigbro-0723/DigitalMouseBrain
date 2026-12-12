@@ -99,15 +99,33 @@ every panel.
    systems`).  Regions below `--min-mm3` are dropped and reported as gaps.
 2. Leaves are allocated proportional to region volume inside a vessel budget
    (`allocate_leaves`).
-3. A bifurcating tree grows from a Halton-chosen surface point towards the centroid.
-   Diameters follow Murray's cube law from the inlet down to the **observed** median
+3. **The tree grows inside the region's own annotation mask** (`RegionMask`).  Each
+   candidate step is marched against the label volume; if the region ends first the
+   branch shortens and turns tangentially, so a thin sheet gets a flat tree instead
+   of a spike through it.  The growth axis is the region's **longest** axis, found by
+   testing 16 directions: a cortical layer is a 200 µm sheet, and a direction picked
+   at random would collapse the tree into its thickness.
+4. Diameters follow Murray's cube law from the inlet down to the **observed** median
    capillary diameter; flow splits by downstream leaf count.
-4. The venous tree grows from the opposite surface point with diameters scaled by
+5. The venous tree grows from the opposite surface point with diameters scaled by
    1.09 and flow by 1.15.
-5. The tree's series/parallel resistance is summed with Pries–Secomb viscosity and
+6. The tree's series/parallel resistance is summed with Pries–Secomb viscosity and
    driven by an assumed pressure gap.  **Flow is therefore a prediction from the
    geometry, not a copy of the published CBF**, and the ratio of the two is the
    coverage fraction the page reports.
+
+Why the mask matters, measured on the current build:
+
+| build | segment endpoints inside their own region |
+|---|---|
+| equivalent-sphere growth (earlier) | 13.8 % |
+| mask-aware growth (current) | **98.3 %** |
+
+The 1.7 % that still fall outside are single steps of 5–25 µm that overshoot the
+voxelised border; they are kept rather than clipped so no segment has zero length.
+Without the mask the cortex looked empty in the render: its layers are thin, and a
+sphere-shaped tree centred on a layer spent most of its segments in the white
+matter underneath.
 
 Measured defaults (`--min-mm3 1 --limit 120 --budget-vessels 60000`):
 
@@ -117,16 +135,19 @@ Measured defaults (`--min-mm3 1 --limit 120 --budget-vessels 60000`):
 | volume covered | 316.3 mm³ of 506.1 mm³ annotated brain (62 %) |
 | segments | 55,656 |
 | inlet diameter | 22.7 – 49.0 µm |
-| coverage of the real capillary cross-section | 0.68 % – 16.1 % (median 4.7 %) |
-| skeleton leaf velocity | 0.12 – 0.65 mm/s |
+| coverage of the real capillary cross-section | 1.2 % – 45 % (median 5.2 %) |
+| skeleton leaf velocity | 0.33 – 3.8 mm/s (median 0.69) |
 | reference velocity of the real bed | 0.59 mm/s (derived, matches the observed 0.3–1.0 mm/s band) |
-| max Reynolds | 0.005 (laminar) |
-| payload | 0.32 MB |
+| max Reynolds | 0.02 (laminar) |
+| payload | 0.27 MB |
 
 The gap between the skeleton velocity and the real-bed velocity *is* the coverage
 fraction.  A subsample of the capillary bed cannot carry the whole regional flow at
 physiological pressures — that is why the coverage column matters more than the
-absolute numbers.
+absolute numbers.  Four small regions land above 2 mm/s at the leaf because their
+drawn tree is short and therefore has too little resistance; that is a limit of the
+subsample, not a physiological claim, and the page prints the number rather than
+hiding it.
 
 ### Known limits — stated, not hidden
 
@@ -141,13 +162,42 @@ absolute numbers.
 * **Widths are exaggerated for display** (default ×9 relative to whole-brain
   framing).  True diameters are in the panel and in the packed data.
 
-## 3. Using the pages
+## 3. Sections at any angle
+
+Both pages share one section model: a plane with a unit normal, a position along
+that normal, and either a half-space cut (`剖开`) or a slab of chosen thickness
+(`薄层`).
+
+| control | effect |
+|---|---|
+| 剖切面 / 剖面 | preset normal (coronal AP / horizontal DV / sagittal ML) |
+| 方位 | two sliders yaw / pitch that rotate the normal away from the preset, so an **arbitrary** angle is reachable |
+| 位置 | slides the plane along its normal across the bounding box |
+| 薄层厚 | slab thickness, 20 µm – 3 mm |
+
+`brain3d.html` clips the mesh in the vertex and fragment shaders (unused clip
+attribute removed, normal passed as a uniform), and the section panel lists every
+structure whose bounding box the plane crosses.
+
+`vessels3d.html` clips the ribbons, keeps the brain silhouette unclipped for spatial
+context, tints the vessels that cross the plane, and reports for the current
+section: the plane normal and point, how many regions it touches (centroid-radius
+estimate), and **how many of the 55,656 segments it cuts** — 1,186 for an
+AP 6.22 mm / ±100 µm slab, 2,850 for an oblique ML 4.71 mm / ±200 µm slab.
+
+The translucent disk in slab mode marks the plane position only.  It is not a real
+section image: this project has no measured histology slice to show, and nothing
+here pretends otherwise.
+
+## 4. Using the pages
 
 `brain3d.html`: drag to rotate, wheel to zoom, click a region to open its coverage
-panel (anatomy `data_backed` vs `not_covered`).
+panel (anatomy `data_backed` vs `not_covered`); use ??? + ?? + ?? to cut at any
+angle and read which structures the section crosses.
 
 `vessels3d.html`: click a vessel or a region in the list to isolate and frame that
-tree; the panel then shows geometry, derived diameters, predicted flow, coverage,
+tree, or switch ?? to ?? and slide ?? to walk through the network one section at
+a time; the panel then shows geometry, derived diameters, predicted flow, coverage,
 velocity and Reynolds with a provenance pill on each row.  The right column lists
 the measured statistics, the derived relations, the assumed parameters and the
 per-region coverage table.

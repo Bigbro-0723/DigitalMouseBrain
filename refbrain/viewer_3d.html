@@ -60,16 +60,32 @@
       <div class="row">
         <label>剖切面</label>
         <select id="planeSel">
-          <option value="0">冠状 AP</option>
-          <option value="1">水平 DV</option>
-          <option value="2">矢状 ML</option>
+          <option value="cor">冠状 AP</option>
+          <option value="hor">水平 DV</option>
+          <option value="sag">矢状 ML</option>
         </select>
-        <button id="clipOn">剖开</button>
+        <select id="clipModeSel">
+          <option value="0">关闭</option>
+          <option value="1">剖开</option>
+          <option value="2">薄层</option>
+        </select>
       </div>
       <div class="row">
         <label>位置</label>
-        <input type="range" id="clipPos" min="0" max="1000" value="1000">
+        <input type="range" id="clipPos" min="0" max="1000" value="500">
         <span class="val" id="clipVal">—</span>
+      </div>
+      <div class="row">
+        <label>薄层厚</label>
+        <input type="range" id="clipThick" min="50" max="4000" value="400">
+        <span class="val" id="clipThickVal">0.40 mm</span>
+      </div>
+      <div class="row">
+        <label>方位</label>
+        <span id="yawWrap" style="display:flex;gap:8px;flex:1">
+          <input type="range" id="clipYaw" min="0" max="360" value="0">
+          <input type="range" id="clipPitch" min="-90" max="90" value="0">
+        </span>
       </div>
       <div class="row">
         <label>显示</label>
@@ -97,6 +113,8 @@
     <div id="sel"><span class="hint">单击模型表面以选中结构，或在下方结构树中点击定位</span></div>
     <h2 class="de">模态覆盖（缺失不是 0）</h2>
     <div id="cov"><span class="hint">—</span></div>
+    <h2 class="de">当前剖面</h2>
+    <div id="section"><span class="hint">剖面已关闭</span></div>
     <h2 class="de">结构树</h2>
     <div style="max-height:300px;overflow-y:auto" id="tree"></div>
     <h2 class="de">说明</h2>
@@ -228,10 +246,10 @@ if (!gl) { el('loading').textContent = '此浏览器不支持 WebGL2'; throw new
 
 const VS = `#version 300 es
 in vec3 aPos;
-in float aClip;
 uniform mat4 uMVP;
+uniform vec3 uClipN;
 out float vClip;
-void main() { vClip = aClip; gl_Position = uMVP * vec4(aPos, 1.0); }`;
+void main() { vClip = dot(aPos, uClipN); gl_Position = uMVP * vec4(aPos, 1.0); }`;
 
 const FS = `#version 300 es
 precision highp float;
@@ -239,21 +257,30 @@ in float vClip;
 uniform vec3 uColor;
 uniform float uAlpha;
 uniform float uClipPos;
-uniform int uUseClip;
+uniform float uClipThick;
+uniform int uUseClip;          // 0 off, 1 cut half-space, 2 slab
 out vec4 outColor;
 void main() {
-  if (uUseClip == 1 && vClip > uClipPos) discard;
+  if (uUseClip == 1) {
+    if (vClip > uClipPos) discard;
+  } else if (uUseClip == 2) {
+    if (abs(vClip - uClipPos) > uClipThick * 0.5) discard;
+  }
   outColor = vec4(uColor, uAlpha);
 }`;
 
 const PVS = `#version 300 es
 in vec3 aPos;
-in float aClip;
 uniform mat4 uMVP;
+uniform vec3 uClipN;
 uniform float uClipPos;
+uniform float uClipThick;
 uniform int uUseClip;
 void main() {
-  if (uUseClip == 1 && aClip > uClipPos) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float c = dot(aPos, uClipN);
+  bool cut = (uUseClip == 1) ? (c > uClipPos)
+           : (uUseClip == 2) ? (abs(c - uClipPos) > uClipThick * 0.5) : false;
+  if (cut) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = uMVP * vec4(aPos, 1.0);
 }`;
 
@@ -285,21 +312,22 @@ const U = {
   color: gl.getUniformLocation(prog, 'uColor'),
   alpha: gl.getUniformLocation(prog, 'uAlpha'),
   clipPos: gl.getUniformLocation(prog, 'uClipPos'),
+  clipN: gl.getUniformLocation(prog, 'uClipN'),
+  clipThick: gl.getUniformLocation(prog, 'uClipThick'),
   useClip: gl.getUniformLocation(prog, 'uUseClip'),
 };
 const PU = {
   mvp: gl.getUniformLocation(pickProg, 'uMVP'),
   clipPos: gl.getUniformLocation(pickProg, 'uClipPos'),
+  clipN: gl.getUniformLocation(pickProg, 'uClipN'),
+  clipThick: gl.getUniformLocation(pickProg, 'uClipThick'),
   useClip: gl.getUniformLocation(pickProg, 'uUseClip'),
   enc: gl.getUniformLocation(pickProg, 'uEnc'),
 };
 const aPos = gl.getAttribLocation(prog, 'aPos');
-const aClip = gl.getAttribLocation(prog, 'aClip');
 const paPos = gl.getAttribLocation(pickProg, 'aPos');
-const paClip = gl.getAttribLocation(pickProg, 'aClip');
 
-let bufPos, bufIdx, bufClip;
-let clipAxis = -1;
+let bufPos, bufIdx;
 let NVERT = 0;
 
 function initBuffers() {
@@ -311,18 +339,7 @@ function initBuffers() {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bufIdx);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
 
-  bufClip = gl.createBuffer();
   NVERT = POS.length / 3;
-  clipAxis = -1;
-}
-
-function buildClip(axis) {
-  if (axis === clipAxis) return;
-  clipAxis = axis;
-  const a = new Float32Array(NVERT);
-  for (let i = 0; i < NVERT; i++) a[i] = POS[i * 3 + axis];
-  gl.bindBuffer(gl.ARRAY_BUFFER, bufClip);
-  gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
 }
 
 // ---------------------------------------------------------------- matrices
@@ -381,10 +398,38 @@ function resize() {
 }
 
 // ---------------------------------------------------------------- draw
+// The section is a plane with an arbitrary normal: "position" slides it along
+// that normal across the bounding box, so any angle is reachable.
+const clipState = { mode: 0, preset: 'cor', yaw: 0, pitch: 0, t: 0.5, thick: 400 };
+const PRESET_N = { cor: [1, 0, 0], hor: [0, 1, 0], sag: [0, 0, 1] };
+const PRESET_AXES = {
+  cor: [[0, 1, 0], [0, 0, 1]],
+  hor: [[0, 0, 1], [1, 0, 0]],
+  sag: [[0, 1, 0], [1, 0, 0]]
+};
+
+function _rotAxis(v, axis, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang), k = norm3(axis);
+  const kv = cross3(k, v), kd = dot3(k, v);
+  return [v[0] * c + kv[0] * s + k[0] * kd * (1 - c),
+          v[1] * c + kv[1] * s + k[1] * kd * (1 - c),
+          v[2] * c + kv[2] * s + k[2] * kd * (1 - c)];
+}
+function clipNormal() {
+  const axes = PRESET_AXES[clipState.preset] || PRESET_AXES.cor;
+  let n = norm3(PRESET_N[clipState.preset] || PRESET_N.cor);
+  n = norm3(_rotAxis(n, axes[0], clipState.yaw * Math.PI / 180));
+  n = norm3(_rotAxis(n, axes[1], clipState.pitch * Math.PI / 180));
+  return n;
+}
 function clipValue() {
-  const axis = +el('planeSel').value;
-  const t = +el('clipPos').value / 1000;
-  return bmin[axis] + t * (bmax[axis] - bmin[axis]);
+  const n = clipNormal();
+  const centre = [(bmin[0] + bmax[0]) / 2, (bmin[1] + bmax[1]) / 2, (bmin[2] + bmax[2]) / 2];
+  const half = Math.abs(n[0]) * (bmax[0] - bmin[0]) / 2
+             + Math.abs(n[1]) * (bmax[1] - bmin[1]) / 2
+             + Math.abs(n[2]) * (bmax[2] - bmin[2]) / 2;
+  const s = -half + clipState.t * 2 * half;
+  return dot3(n, centre) + s;
 }
 
 function visibleGroups() {
@@ -394,6 +439,14 @@ function visibleGroups() {
   }
   if (cam.mode === 'outer') return groups.filter(g => g.outer === 1);
   return groups;
+}
+
+function setClipUniforms(loc, normal) {
+  const pos = clipValue();
+  gl.uniform1i(loc.useClip, clipState.mode);
+  gl.uniform1f(loc.clipPos, clipState.mode === 0 ? 1e9 : pos);
+  gl.uniform3fv(loc.clipN, normal);
+  gl.uniform1f(loc.clipThick, clipState.thick);
 }
 
 function render() {
@@ -413,17 +466,14 @@ function render() {
 
   gl.useProgram(prog);
   const MVP = viewMatrix();
+  const cn = clipNormal();
   gl.uniformMatrix4fv(U.mvp, false, MVP);
   gl.uniform1f(U.alpha, cam.alpha);
-  gl.uniform1i(U.useClip, cam.clipOn ? 1 : 0);
-  gl.uniform1f(U.clipPos, cam.clipOn ? clipValue() : 1e9);
+  setClipUniforms(U, cn);
 
   gl.bindBuffer(gl.ARRAY_BUFFER, bufPos);
   gl.enableVertexAttribArray(aPos);
   gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bufClip);
-  gl.enableVertexAttribArray(aClip);
-  gl.vertexAttribPointer(aClip, 1, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bufIdx);
 
   for (const g of visibleGroups()) {
@@ -444,6 +494,8 @@ function render() {
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.uniform1f(U.alpha, cam.alpha);
   }
+
+  if (clipState.mode > 0) updateSectionReadout(cn);
 
   if (spin) { cam.yaw += 0.0055; requestAnimationFrame(render); }
 }
@@ -488,15 +540,11 @@ function pickAt(clientX, clientY) {
   gl.useProgram(pickProg);
   const MVP = viewMatrix();
   gl.uniformMatrix4fv(PU.mvp, false, MVP);
-  gl.uniform1i(PU.useClip, cam.clipOn ? 1 : 0);
-  gl.uniform1f(PU.clipPos, cam.clipOn ? clipValue() : 1e9);
+  setClipUniforms(PU, clipNormal());
 
   gl.bindBuffer(gl.ARRAY_BUFFER, bufPos);
   gl.enableVertexAttribArray(paPos);
   gl.vertexAttribPointer(paPos, 3, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bufClip);
-  gl.enableVertexAttribArray(paClip);
-  gl.vertexAttribPointer(paClip, 1, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bufIdx);
 
   for (const g of visibleGroups()) {
@@ -625,27 +673,82 @@ canvas.addEventListener('wheel', e => {
   render();
 }, { passive: false });
 
-el('clipOn').onclick = () => {
-  cam.clipOn = !cam.clipOn;
-  el('clipOn').textContent = cam.clipOn ? '合上' : '剖开';
+el('clipModeSel').onchange = () => {
+  clipState.mode = parseInt(el('clipModeSel').value, 10);
+  el('yawWrap').style.opacity = clipState.mode === 0 ? 0.45 : 1;
+  updateClipLabel();
   render();
 };
-el('clipPos').oninput = () => { updateClipLabel(); render(); };
-el('planeSel').onchange = () => { buildClip(+el('planeSel').value); updateClipLabel(); render(); };
+el('clipPos').oninput = () => { clipState.t = +el('clipPos').value / 1000; updateClipLabel(); render(); };
+el('clipThick').oninput = () => {
+  clipState.thick = +el('clipThick').value;
+  el('clipThickVal').textContent = (clipState.thick / 1000).toFixed(2) + ' mm';
+  updateClipLabel();
+  render();
+};
+el('clipYaw').oninput = () => { clipState.yaw = +el('clipYaw').value; updateClipLabel(); render(); };
+el('clipPitch').oninput = () => { clipState.pitch = +el('clipPitch').value; updateClipLabel(); render(); };
+el('planeSel').onchange = () => {
+  clipState.preset = el('planeSel').value;
+  updateClipLabel();
+  render();
+};
 el('modeSel').onchange = () => { cam.mode = el('modeSel').value; render(); };
 el('alpha').oninput = () => { cam.alpha = +el('alpha').value / 100; render(); };
 el('reset').onclick = () => {
   cam.yaw = 0.62; cam.pitch = -0.34; cam.dist = radius * 2.9;
   target[0] = home[0]; target[1] = home[1]; target[2] = home[2];
+  clipState.mode = 0; clipState.preset = 'cor'; clipState.yaw = 0; clipState.pitch = 0;
+  clipState.t = 0.5; clipState.thick = 400;
+  el('clipModeSel').value = '0'; el('planeSel').value = 'cor';
+  el('clipPos').value = 500; el('clipYaw').value = 0; el('clipPitch').value = 0;
+  el('clipThick').value = 400; el('clipThickVal').textContent = '0.40 mm';
+  updateClipLabel();
   render();
 };
 el('spin').onclick = () => { spin = !spin; if (spin) render(); };
 el('top').onclick = () => { cam.yaw = 0; cam.pitch = -Math.PI / 2 + 0.02; render(); };
 
 function updateClipLabel() {
-  const axis = +el('planeSel').value;
-  el('clipVal').textContent = (clipValue() / 1000).toFixed(2) + ' mm';
+  const n = clipNormal();
+  const a = Math.abs(n[0]), b = Math.abs(n[1]), c = Math.abs(n[2]);
+  const axis = (a > b && a > c) ? 0 : (b > c ? 1 : 2);
+  el('clipVal').textContent = (clipValue() / 1000).toFixed(2) + ' mm ' + ['AP', 'DV', 'ML'][axis];
 }
+
+function updateSectionReadout(n) {
+  const pos = clipValue();
+  const half = clipState.mode === 2 ? clipState.thick * 0.5 : 0.0;
+  const centre = [(bmin[0] + bmax[0]) / 2, (bmin[1] + bmax[1]) / 2, (bmin[2] + bmax[2]) / 2];
+  const hits = [];
+  for (const key in DATA.bboxes) {
+    const b = DATA.bboxes[key];
+    // bbox corners are grid indices; the shader sees centred micrometres
+    let lo = Infinity, hi = -Infinity;
+    for (let c = 0; c < 8; c++) {
+      const ap = ((c & 1 ? b[3] : b[0]) + 0.5) * SP - centre[0];
+      const dv = ((c & 2 ? b[4] : b[1]) + 0.5) * SP - centre[1];
+      const ml = ((c & 4 ? b[5] : b[2]) + 0.5) * SP - centre[2];
+      const d = ap * n[0] + dv * n[1] + ml * n[2];
+      lo = Math.min(lo, d); hi = Math.max(hi, d);
+    }
+    const loB = clipState.mode === 2 ? pos - half : pos;
+    const hiB = clipState.mode === 2 ? pos + half : pos;
+    if (hi >= loB && lo <= hiB) hits.push({ key, mid: (lo + hi) / 2, span: hi - lo });
+  }
+  hits.sort((a, b) => Math.abs(a.mid - pos) - Math.abs(b.mid - pos));
+  const style = hits.length > 16 ? `… 另 ${hits.length - 16} 个` : '';
+  el('section').innerHTML = `<table>
+      <tr><th>法向</th><td><code>(${n.map(v => v.toFixed(2)).join(', ')})</code></td></tr>
+      <tr><th>位置</th><td>${(pos / 1000).toFixed(2)} mm</td></tr>
+      <tr><th>模式</th><td>${clipState.mode === 2 ? `薄层 ±${(clipState.thick / 2).toFixed(0)} µm` : '半空间剖开'}</td></tr>
+      <tr><th>命中结构</th><td>${hits.length} 个（包围盒判定）</td></tr>
+    </table>
+    <div class="hint" style="margin-top:5px">${hits.slice(0, 16).map(h =>
+      `<span class="pill assumed" style="margin:1px">${LABELS[h.key] ? LABELS[h.key].acronym : h.key}</span>`).join('')}
+      ${style}</div>`;
+}
+
 
 // ---------------------------------------------------------------- boot
 async function boot() {
@@ -657,7 +760,6 @@ async function boot() {
   }
   initBuffers();
   resize();
-  buildClip(0);
   updateClipLabel();
   buildTree();
   el('hudsub').textContent =

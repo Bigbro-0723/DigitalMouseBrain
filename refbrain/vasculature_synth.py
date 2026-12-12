@@ -131,6 +131,7 @@ _VISCPAR = (6.0, -0.085, 3.2, -2.44, -0.06, 0.645)
 _W_UM = 1.1
 _ETA_PLASMA = 1.0466
 _K_POISEUILLE = 0.19635      # Q[nl/min] = K D^4 dP / (eta L), see hemodynamics.py
+MIN_SEGMENT_UM = 5.0         # keeps every segment's resistance strictly positive
 
 
 def viscosity_cp(d_um: float, haematocrit: float | None = None) -> float:
@@ -253,45 +254,171 @@ class RegionVascularTree:
 
 
 # ------------------------------------------------------------------- growing
+class RegionMask:
+    """Fast "am I still inside this label" query on the annotation volume.
+
+    The tree must follow the region's real shape, not an equivalent sphere: a
+    cortical layer is a thin sheet, and a ballistic tree grown from a sphere
+    around its centroid leaves the layer immediately.  Every step is therefore
+    marched against the label mask and the branch turns when it hits the border.
+    """
+
+    STEP_UM_DEFAULT = 25.0
+
+    def __init__(self, mask: np.ndarray, spacing_um: float):
+        self.mask = mask
+        self.shape = np.asarray(mask.shape, dtype=np.int64)
+        self.spacing = float(spacing_um)
+
+    def inside(self, p_um: np.ndarray) -> bool:
+        c = np.rint(np.asarray(p_um, dtype=float) / self.spacing).astype(np.int64)
+        if np.any(c < 0) or np.any(c >= self.shape):
+            return False
+        return bool(self.mask[c[0], c[1], c[2]])
+
+    def free_length(self, start: np.ndarray, direction: np.ndarray,
+                    max_len_um: float, step_um: float | None = None) -> float:
+        """Distance from ``start`` along ``direction`` until the label ends."""
+        step = step_um or self.STEP_UM_DEFAULT
+        n = int(max(2, math.floor(max_len_um / step) + 1))
+        ts = np.arange(n, dtype=float) * step
+        pts = np.asarray(start, dtype=float)[None, :] + direction[None, :] * ts[:, None]
+        idx = np.rint(pts / self.spacing).astype(np.int64)
+        ok = np.all((idx >= 0) & (idx < self.shape), axis=1)
+        ins = np.zeros(n, dtype=bool)
+        if ok.any():
+            sel = idx[ok]
+            ins[ok] = self.mask[sel[:, 0], sel[:, 1], sel[:, 2]]
+        if ins.all():
+            return float(ts[-1])
+        first_out = int(np.argmax(~ins))
+        return float(ts[max(0, first_out - 1)])
+
+    def boundary_point(self, centre: np.ndarray, direction: np.ndarray,
+                       max_len_um: float, step_um: float = 25.0) -> np.ndarray:
+        """Last inside point walking outward from ``centre`` along ``direction``."""
+        d = _unit(np.asarray(direction, dtype=float))
+        free = self.free_length(centre, d, max_len_um, step_um)
+        p = np.asarray(centre, dtype=float) + d * free
+        if self.inside(p):
+            return p
+        # fall back to a bisection so the entry point sits on the surface
+        a, b = np.asarray(centre, dtype=float), p
+        for _ in range(12):
+            m = 0.5 * (a + b)
+            if self.inside(m):
+                a = m
+            else:
+                b = m
+        return a
+
+    def ray_extent_um(self, origin_um, direction: np.ndarray,
+                      max_len_um: float = 8000.0) -> float:
+        """How far the label extends from an interior point along one direction."""
+        d = _unit(np.asarray(direction, dtype=float))
+        out = self.free_length(origin_um, d, max_len_um)
+        back = self.free_length(origin_um, -d, max_len_um)
+        return float(out + back)
+
+
 def _leaf_length_um() -> float:
     return ASSUMED["capillary_length_um"]
 
 
-def _branch_length_um(radius_um: float, depth: int) -> float:
-    total = ASSUMED["path_to_radius_ratio"] * radius_um - _leaf_length_um()
-    return max(radius_um * 0.08, total / max(1, depth))
+class _SphereMask:
+    """Fallback geometry for a region with no annotation mask."""
+
+    def __init__(self, centre: np.ndarray, radius_um: float, spacing_um: float = 25.0):
+        self.centre = np.asarray(centre, dtype=float)
+        self.radius = float(radius_um)
+        self.spacing = spacing_um
+        side = int(2 * self.radius / spacing_um) + 5
+        self.shape = np.array([side, side, side])
+        self.mask = None
+
+    def inside(self, p_um: np.ndarray) -> bool:
+        return float(np.linalg.norm(np.asarray(p_um, dtype=float) - self.centre)) <= self.radius
+
+    def free_length(self, start: np.ndarray, direction: np.ndarray,
+                    max_len_um: float, step_um: float | None = None) -> float:
+        step = step_um or 25.0
+        n = int(max(2, math.floor(max_len_um / step) + 1))
+        ts = np.arange(n, dtype=float) * step
+        pts = np.asarray(start, dtype=float)[None, :] + np.asarray(direction)[None, :] * ts[:, None]
+        r = np.linalg.norm(pts - self.centre[None, :], axis=1)
+        out = np.flatnonzero(r > self.radius)
+        if out.size == 0:
+            return float(ts[-1])
+        return float(ts[max(0, int(out[0]) - 1)])
+
+    def boundary_point(self, centre: np.ndarray, direction: np.ndarray,
+                       max_len_um: float, step_um: float = 25.0) -> np.ndarray:
+        d = _unit(np.asarray(direction, dtype=float))
+        return np.asarray(centre, dtype=float) + d * self.free_length(centre, d, max_len_um, step_um)
+
+    def ray_extent_um(self, origin_um, direction: np.ndarray, max_len_um: float = 8000.0) -> float:
+        return self.free_length(origin_um, _unit(np.asarray(direction, dtype=float)), max_len_um) \
+            + self.free_length(origin_um, -_unit(np.asarray(direction, dtype=float)), max_len_um)
 
 
-def _grow(region_id: str, tree: str, start: np.ndarray, direction: np.ndarray,
-          d_inlet: float, n_leaf: int, radius_um: float, rng: np.random.Generator,
-          d_scale: float) -> list:
-    """One bifurcating tree. Diameters follow Murray's cube law exactly."""
+def _grow(region_id: str, tree: str, entry: np.ndarray, direction: np.ndarray,
+          d_inlet: float, n_leaf: int, rng: np.random.Generator,
+          d_scale: float, mask: RegionMask, reach_um: float) -> list:
+    """One bifurcating tree that stays inside its region.
+
+    Diameters follow Murray's cube law exactly.  Segment length is the shorter of
+    the planned length and the free space ahead of the branch, so a tree in a
+    thin sheet flattens out instead of drilling out of it; when a branch is
+    blocked it turns tangentially and keeps its share of the leaves.
+    """
     depth = max(1, int(math.ceil(math.log2(max(2, n_leaf)))))
-    l_branch = _branch_length_um(radius_um, depth)
+    path_budget = ASSUMED["path_to_radius_ratio"] * reach_um
+    l_branch = max(45.0, (path_budget - _leaf_length_um()) / depth)
     l_leaf = _leaf_length_um()
+    min_len = 20.0
     vessels: list[Vessel] = []
     serial = [0]
 
-    def add(parent, gen, a, dirv, d, nl, length):
+    def record(parent, gen, a, b, d, nl):
         serial[0] += 1
         vid = f"SYN:{region_id}:{tree}:{serial[0]}"
-        jitter = rng.normal(0.0, ASSUMED["tortuosity_sigma"])
-        dv = _unit(dirv + _perp(dirv) * jitter * 0.35)
-        b = a + dv * length
         vessels.append(Vessel(vid, region_id, tree, gen, parent,
                               (float(a[0]), float(a[1]), float(a[2])),
                               (float(b[0]), float(b[1]), float(b[2])),
                               float(d), int(nl)))
-        return vid, b, dv
+        return vid
 
-    trunk = max(l_leaf, radius_um * ASSUMED["trunk_length_fraction"])
-    vid, end, dirv = add(None, 0, start, direction, d_inlet * d_scale, n_leaf, trunk)
+    def advance(a, dirv, want):
+        """Step along dirv, turning tangentially if the region ends first."""
+        d = _unit(dirv)
+        free = mask.free_length(a, d, want + min_len)
+        if free >= want:
+            return a + d * want, d, False
+        if free >= min_len:
+            return a + d * free, d, True
+        # blocked: pick the tangential candidate that runs longest
+        base = _perp(d)
+        best = None
+        for k in range(6):
+            roll = rng.uniform(0.0, 2.0 * math.pi)
+            cand = _unit(base * math.cos(roll) + np.cross(d, base) * math.sin(roll))
+            f = mask.free_length(a, cand, want + min_len)
+            if best is None or f > best[1]:
+                best = (cand, f)
+        cand, f = best
+        # a segment must have a positive length, otherwise its hydraulic
+        # resistance is zero and a parallel set of them would short-circuit
+        step = min(want, max(f, MIN_SEGMENT_UM))
+        return a + cand * step, cand, True
+
+    trunk_want = max(l_leaf, 0.45 * path_budget)
+    b, dirv, _ = advance(entry, direction, trunk_want)
+    root_id = record(None, 0, entry, b, d_inlet * d_scale, n_leaf)
     if n_leaf <= 1:
         vessels[0].diameter_um = max(_D_CAP, vessels[0].diameter_um)
         return vessels
 
-    # iterative split of leaf counts
-    stack = [(vid, 1, end, dirv, d_inlet * d_scale, n_leaf)]
+    stack = [(root_id, 1, b, dirv, d_inlet * d_scale, n_leaf)]
     while stack:
         pid, gen, p_end, p_dir, d_par, n_par = stack.pop()
         if n_par <= 1:
@@ -300,19 +427,21 @@ def _grow(region_id: str, tree: str, start: np.ndarray, direction: np.ndarray,
         n_r = n_par - n_l
         d_l = d_par * (n_l / n_par) ** (1.0 / 3.0)
         d_r = d_par * (n_r / n_par) ** (1.0 / 3.0)
-        length = l_leaf if n_par == 2 else l_branch
+        want = l_leaf if n_par == 2 else l_branch
         base = _perp(p_dir)
-        # random roll of the split plane so the tree fills the region in 3D
         roll = rng.uniform(0.0, 2.0 * math.pi)
         perp2 = np.cross(p_dir, base)
         base = _unit(base * math.cos(roll) + perp2 * math.sin(roll))
         kids = []
-        for sign, dn, nn, dd in ((+1, n_l, n_l, d_l), (-1, n_r, n_r, d_r)):
+        for sign, nn, dd in ((+1, n_l, d_l), (-1, n_r, d_r)):
             ang = float(np.clip(rng.normal(ASSUMED["branch_angle_mean_rad"],
                                            ASSUMED["branch_angle_sd_rad"]),
                                 0.12, 1.15)) * sign
             rot = math.cos(ang) * p_dir + math.sin(ang) * base
-            child_id, c_end, c_dir = add(pid, gen, p_end, _unit(rot), dd, nn, length)
+            jitter = rng.normal(0.0, ASSUMED["tortuosity_sigma"]) * 0.25
+            rot = _unit(rot + _perp(rot) * jitter)
+            c_end, c_dir, _blocked = advance(p_end, rot, want)
+            child_id = record(pid, gen, p_end, c_end, dd, nn)
             kids.append((child_id, gen + 1, c_end, c_dir, dd, nn))
         stack.extend(reversed(kids))
     return vessels
@@ -342,7 +471,7 @@ def _tree_resistance(vessels: list) -> float:
         if not kids:
             r = r_self
         else:
-            r_kids = 1.0 / sum(1.0 / r_of(k, memo) for k in kids)
+            r_kids = 1.0 / sum(1.0 / max(r_of(k, memo), 1e-12) for k in kids)
             r = r_self + r_kids
         memo[vid] = r
         return r
@@ -363,8 +492,16 @@ def cbf_for(ancestor_acronyms: list, own_acronym: str) -> tuple[float, str]:
 
 def build_region_tree(region_id: str, acronym: str, volume_mm3: float,
                       centroid_um: tuple[float, float, float], radius_um: float,
-                      n_leaf: int, seed: int, cbf: float, cbf_group: str) -> RegionVascularTree:
-    """Grow the arterial tree and its mirrored venous tree for one region."""
+                      n_leaf: int, seed: int, cbf: float, cbf_group: str,
+                      mask: "RegionMask | None" = None,
+                      extent_um: tuple[float, float, float] | None = None,
+                      anchor_um: tuple[float, float, float] | None = None) -> RegionVascularTree:
+    """Grow the arterial tree and its mirrored venous tree for one region.
+
+    ``mask`` is the region's own annotation mask.  When it is supplied the tree
+    follows the real shape; otherwise a sphere of ``radius_um`` is used, which is
+    only appropriate for regions that really are blobs.
+    """
     n_leaf = int(max(1, min(1024, n_leaf)))
     d_cap = _D_CAP
     d_inlet = d_cap * n_leaf ** (1.0 / 3.0)
@@ -375,20 +512,50 @@ def build_region_tree(region_id: str, acronym: str, volume_mm3: float,
 
     rng = np.random.default_rng(seed)
     cen = np.asarray(centroid_um, dtype=float)
+    origin = np.asarray(anchor_um if anchor_um is not None else centroid_um, dtype=float)
     phi = halton(seed % 9973 + 1, 2) * 2.0 * math.pi
     ct = 2.0 * halton(seed % 9967 + 3, 3) - 1.0
     st = math.sqrt(max(0.0, 1.0 - ct * ct))
-    offset = np.array([st * math.cos(phi), st * math.sin(phi), ct]) * radius_um
-    start = cen - offset            # pial surface, opposite side of the centroid
-    outward_in = _unit(cen - start)
+    direction = np.array([st * math.cos(phi), st * math.sin(phi), ct])
 
-    art = _grow(region_id, "artery", start, outward_in, d_inlet, n_leaf,
-                radius_um, rng, 1.0)
+    if mask is not None:
+        # Grow along the region's own longest axis.  A cortical layer is a sheet:
+        # a direction picked at random crosses its 200 um thickness and would
+        # collapse the whole tree, while the in-plane axis gives it room.
+        max_reach = float(np.linalg.norm(np.asarray(mask.shape) * mask.spacing))
+        best_dir, best_span = None, -1.0
+        for k in range(16):
+            u = 2.0 * halton(seed % 9949 + k * 7 + 1, 2) - 1.0
+            th = 2.0 * math.pi * halton(seed % 9931 + k * 11 + 3, 3)
+            r = math.sqrt(max(0.0, 1.0 - u * u))
+            cand = np.array([r * math.cos(th), r * math.sin(th), u])
+            span = mask.ray_extent_um(origin, cand, max_reach)
+            if span > best_span:
+                best_span, best_dir = span, cand
+        direction = _unit(best_dir)
+        entry = mask.boundary_point(origin, direction, max_reach)
+        reach = best_span
+        if reach < 60.0:
+            reach = max(float(radius_um), 60.0)
+        inward = _unit(origin - entry)
+    else:
+        entry = origin - direction * radius_um
+        inward = _unit(origin - entry)
+        reach = float(radius_um)
+
+    art = _grow(region_id, "artery", entry, inward, d_inlet, n_leaf,
+                rng, 1.0, mask or _SphereMask(cen, reach), reach)
+
     # the vein leaves the region on the opposite side, as a real draining venule does
-    v_start = cen + offset
-    v_in = _unit(cen - v_start)
-    ven = _grow(region_id, "vein", v_start, v_in, d_inlet, n_leaf,
-                radius_um, rng, ASSUMED["venous_dilation_diameter"])
+    if mask is not None:
+        v_entry = mask.boundary_point(origin, -direction, max_reach)
+        v_in = _unit(origin - v_entry)
+    else:
+        v_entry = origin + direction * radius_um
+        v_in = _unit(origin - v_entry)
+    ven = _grow(region_id, "vein", v_entry, v_in, d_inlet, n_leaf,
+                rng, ASSUMED["venous_dilation_diameter"], mask or _SphereMask(cen, reach),
+                reach)
 
     # --- arterial flow: drive the tree with the arterio-venous pressure gap of
     # the region, not with the published CBF, so that the result is a prediction
@@ -413,6 +580,9 @@ def build_region_tree(region_id: str, acronym: str, volume_mm3: float,
         notes={
             "cbf_group": cbf_group,
             "depth": max(v.generation for v in art),
+            "reach_um": round(float(reach), 1),
+            "growth": "inside the region's own annotation mask" if mask is not None
+                      else "inside an equivalent sphere (no mask supplied)",
             "inlet_diameter_um": round(art[0].diameter_um, 2),
             "outlet_diameter_um": round(ven[0].diameter_um, 2),
             "arterial_resistance_mmhg_per_nl_min": round(r_art, 6),
@@ -448,19 +618,29 @@ def allocate_leaves(volumes: list, budget_vessels: int, min_leaf: int = 4,
     return [int(x) for x in leaves]
 
 
-def build_all(regions: list, budget_vessels: int = 40000) -> dict:
-    """Grow trees for every supplied region."""
+def build_all(regions: list, budget_vessels: int = 40000, index=None,
+              spacing_um: float = 50.0) -> dict:
+    """Grow trees for every supplied region.
+
+    When ``index`` (the annotation volume) is given, each tree is grown inside
+    that region's own label mask instead of inside a sphere sized from its volume.
+    """
     leaves = allocate_leaves([r["volume_mm3"] for r in regions], budget_vessels)
     trees = []
     for r, nl in zip(regions, leaves):
         cbf, group = cbf_for(r.get("ancestors", []), r["acronym"])
+        mask = None
+        if index is not None:
+            mask = RegionMask(index == r["allen_id"], spacing_um)
         trees.append(build_region_tree(
             r["region_id"], r["acronym"], r["volume_mm3"], r["centroid_um"],
-            r["radius_um"], nl, r["seed"], cbf, group))
+            r["radius_um"], nl, r["seed"], cbf, group, mask=mask,
+            anchor_um=r.get("anchor_um")))
     total = sum(len(t.vessels) for t in trees)
     return {
         "trees": trees,
         "n_regions": len(trees),
         "n_vessels": total,
         "volume_covered_mm3": round(sum(t.volume_mm3 for t in trees), 3),
+        "mask_aware": index is not None,
     }
