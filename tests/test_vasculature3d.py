@@ -266,16 +266,25 @@ class RegionTableTests(unittest.TestCase):
         self.assertEqual(counted, int((index > 0).sum()))
 
 
-class OutlineTests(unittest.TestCase):
-    def test_outline_is_capped_and_inside_the_grid(self):
-        index = np.zeros((16, 16, 16), dtype=np.uint32)
-        index[2:14, 2:14, 2:14] = 5
-        out = v3.brain_outline(index, 50.0, (0.0, 0.0, 0.0), max_points=200)
-        self.assertLessEqual(out["n_points"], 200)
-        pts = np.frombuffer(zlib.decompress(base64.b64decode(out["points_b64"])),
-                            dtype="<i2").reshape(-1, 3)
-        self.assertTrue(np.all(pts >= 0))
-        self.assertTrue(np.all(pts < 16))
+class LabelBBoxTests(unittest.TestCase):
+    """The section readout needs a per-label bounding box in grid coordinates."""
+
+    def test_bbox_covers_only_that_label(self):
+        from refbrain import brain3d
+        index = np.zeros((12, 12, 12), dtype=np.uint32)
+        index[2:6, 3:9, 1:7] = 111
+        index[8:11, 8:11, 8:11] = 222
+        boxes = brain3d.label_bboxes(index, {111, 222})
+        self.assertEqual(boxes["111"], [2, 3, 1, 5, 8, 6])
+        self.assertEqual(boxes["222"], [8, 8, 8, 10, 10, 10])
+
+    def test_labels_outside_the_keep_set_are_skipped(self):
+        from refbrain import brain3d
+        index = np.zeros((8, 8, 8), dtype=np.uint32)
+        index[1:3] = 111
+        index[5:7] = 222
+        boxes = brain3d.label_bboxes(index, {111})
+        self.assertEqual(list(boxes), ["111"])
 
 
 class MaskAwareGrowthTests(unittest.TestCase):

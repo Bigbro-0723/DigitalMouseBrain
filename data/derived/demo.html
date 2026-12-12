@@ -31,13 +31,12 @@
 <body>
 <header>
   <h1>Reference brain - Primary somatosensory area (<code>SSp</code>)</h1>
-  <div class="sub">Adult mouse | Allen CCF 2017 | 24.30 mm3 | structure <code>RB:STR:CCF2017:322</code> | v0.1 structure + v0.2 steady flow | built 2026-12-12 13:25</div>
+  <div class="sub">Adult mouse | Allen CCF 2017 | 24.30 mm3 | structure <code>RB:STR:CCF2017:322</code> | v0.1 structure + v0.2 steady flow | built 2026-12-12 18:47</div>
 </header>
 <nav class="nav3d">
   <b>3D 视图 / 3D views</b>
-  <a href="brain3d.html">① 全脑结构 3D 骨架（点选脑区，Allen CCF 2017，50 µm）</a>
-  <a href="vessels3d.html">② 推断脑血管骨架（116 个脑区，measured/inferred 已分级）</a>
-  <a href="whole_brain_montage.png">③ 全脑三视图 PNG</a>
+  <a href="brain3d.html">① 全脑 3D：结构骨架 + 推断血管（同一张脑，点选脑区/血管）</a>
+  <a href="whole_brain_montage.png">② 全脑三视图 PNG（冠状 / 矢状 / 水平，1 mm 标尺）</a>
   <span class="muted">全部离线自包含 HTML，无需网络、无需 API key</span>
 </nav>
 <main>
@@ -60,7 +59,7 @@
     <canvas id="wbslicecanvas" width="684" height="480" style="width:100%;height:auto;background:#121820;border-radius:6px;image-rendering:pixelated;display:block"></canvas>
     <p class="note" id="wbaxes"></p>
     <p class="note">Cyan tint/outline = SSp (24.3 mm³ of ~470 mm³ annotated brain). <b>Hover</b> a pixel for its structure, <b>click</b> to pin it. Voxel size 100 µm (down-sampled 10× from the 10 µm CCF volume for interactivity).</p>
-    <p class="note"><b>Scope:</b> the atlas is whole-brain (1332 x 800 x 1140 voxels = 13.2 x 8.0 x 11.4 mm). The <b>measured</b> vasculature is local only (one 610 x 610 x 660 µm block in SSp), so it cannot be overlaid on these slices. A separate page carries the <a href="vessels3d.html">inferred whole-brain vascular scaffold</a> (116 regions, every record tagged inferred/assumed), and <a href="brain3d.html">a 3D structural skeleton</a> built from the same annotation volume.</p>
+    <p class="note"><b>Scope:</b> the atlas is whole-brain (1332 x 800 x 1140 voxels = 13.2 x 8.0 x 11.4 mm). The <b>measured</b> vasculature is local only (one 610 x 610 x 660 µm block in SSp), so it cannot be overlaid on these 2D slices. <a href="brain3d.html">The 3D page</a> carries both layers in one brain: the whole-brain structure skeleton from this same annotation volume, plus the <b>inferred</b> vascular scaffold (116 regions, every vessel tagged inferred or assumed).</p>
     <table id="wbpin"><tbody><tr><td colspan="2" class="muted">no structure pinned</td></tr></tbody></table>
   </section>
   <section>

@@ -1,16 +1,15 @@
-"""Copy the demo page to docs/ as index.html so GitHub Pages can serve it.
+"""Copy the built pages into docs/ so GitHub Pages can serve them.
 
 Run:  python scripts/publish_web.py
 
 GitHub Pages' "Deploy from a branch" only offers two folders: `/ (root)` and
-`/docs`. Publishing into `docs/` is therefore the only supported way to keep the
-page out of the repository root without switching to a GitHub Actions workflow.
+`/docs`.  Publishing into `docs/` is therefore the only supported way to keep
+the pages out of the repository root without switching to an Actions workflow.
 
-Writes: docs/index.html  (byte-identical copy of data/derived/demo.html)
-        docs/.nojekyll   (stop Jekyll from touching the 6 MB HTML file)
-
-It also copies the two 3D pages built by scripts/build_3d.py and
-scripts/build_vessels_3d.py, because the demo page links to them.
+Writes: docs/index.html                  (byte-identical copy of data/derived/demo.html)
+        docs/brain3d.html                (structure + inferred vessels, one page)
+        docs/whole_brain_montage.png     (three-view PNG the nav links to)
+        docs/.nojekyll                   (stop Jekyll from touching the HTML)
 """
 from __future__ import annotations
 
@@ -21,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "data" / "derived" / "demo.html"
 DOCS = ROOT / "docs"
-EXTRA = ("brain3d.html", "vessels3d.html")
+EXTRA = ("brain3d.html", "whole_brain_montage.png")
 
 
 def main() -> int:
@@ -31,15 +30,20 @@ def main() -> int:
     DOCS.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SRC, DOCS / "index.html")
     (DOCS / ".nojekyll").write_text("", encoding="utf-8")
-    size = (DOCS / "index.html").stat().st_size
-    print(f"wrote docs/index.html ({size/1e6:.2f} MB)")
+    print(f"wrote docs/index.html ({(DOCS / 'index.html').stat().st_size/1e6:.2f} MB)")
+    missing = []
     for name in EXTRA:
         src = ROOT / "data" / "derived" / name
         if not src.exists():
-            print(f"  missing {src} (build it first)", file=sys.stderr)
+            missing.append(name)
             continue
         shutil.copyfile(src, DOCS / name)
         print(f"  copied docs/{name} ({(DOCS / name).stat().st_size/1e6:.2f} MB)")
+    if missing:
+        print("missing build products: " + ", ".join(missing), file=sys.stderr)
+        print("  brain3d.html            -> python scripts/build_3d.py", file=sys.stderr)
+        print("  whole_brain_montage.png -> python -m refbrain.cli atlas --png --slices 12",
+              file=sys.stderr)
     print("GitHub Pages -> Settings -> Pages -> branch: main, folder: /docs")
     print("Pages URL: https://<user>.github.io/<repo>/")
     return 0

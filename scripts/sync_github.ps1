@@ -34,15 +34,11 @@ Write-Host "repo: $root"
 
 # ---------------------------------------------------------------- build steps
 if ($Rebuild) {
-    $steps = @(
-        @('scripts/build_3d.py', @()),
-        @('scripts/build_vessels_3d.py', @('--min-mm3', '1', '--limit', '120', '--budget-vessels', '60000'))
-    )
-    foreach ($s in $steps) {
-        Write-Host "`n==> python $($s[0]) $($s[1] -join ' ')"
-        if ($WhatIf) { continue }
-        & python (Join-Path $root $s[0]) @($s[1])
-        if ($LASTEXITCODE -ne 0) { throw "$($s[0]) failed with exit code $LASTEXITCODE" }
+    # one page now carries both layers, so there is a single build step
+    Write-Host "`n==> python scripts/build_3d.py"
+    if (-not $WhatIf) {
+        & python (Join-Path $root 'scripts/build_3d.py')
+        if ($LASTEXITCODE -ne 0) { throw "build_3d.py failed with exit code $LASTEXITCODE" }
     }
 }
 

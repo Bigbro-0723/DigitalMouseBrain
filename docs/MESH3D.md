@@ -75,7 +75,7 @@ resolution).  Both are CLI flags; lowering them costs bytes, not correctness.
 * No glia, no cell types, no cross-region wiring is rendered yet.  The label →
   geometry → picking path is the seam those layers are meant to attach to.
 
-## 2. Inferred vasculature (`vessels3d`)
+## 2. Inferred vasculature layer
 
 ### What is measured, and what is not
 
@@ -164,7 +164,7 @@ hiding it.
 
 ## 3. Sections at any angle
 
-Both pages share one section model: a plane with a unit normal, a position along
+The page uses one section model shared by both layers: a plane with a unit normal, a position along
 that normal, and either a half-space cut (`剖开`) or a slab of chosen thickness
 (`薄层`).
 
@@ -191,13 +191,11 @@ here pretends otherwise.
 
 ## 4. Using the pages
 
-`brain3d.html`: drag to rotate, wheel to zoom, click a region to open its coverage
-panel (anatomy `data_backed` vs `not_covered`); use ??? + ?? + ?? to cut at any
-angle and read which structures the section crosses.
+`docs/brain3d.html`: ?????????????????????????Allen id?
+????????????????????????????????????????
+?????Re????????????????????????????????
 
-`vessels3d.html`: click a vessel or a region in the list to isolate and frame that
-tree, or switch ?? to ?? and slide ?? to walk through the network one section at
-a time; the panel then shows geometry, derived diameters, predicted flow, coverage,
+??????????????? ?? ??? ?? ????????????; the panel then shows geometry, derived diameters, predicted flow, coverage,
 velocity and Reynolds with a provenance pill on each row.  The right column lists
 the measured statistics, the derived relations, the assumed parameters and the
 per-region coverage table.
