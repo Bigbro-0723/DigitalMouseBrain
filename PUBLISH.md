@@ -41,55 +41,73 @@ python -m http.server 8000 --directory web
 
 前提：你已有 GitHub 账号。
 
-### 当前进度（本轮已完成）
+### 当前进度
 
 | 步骤 | 状态 |
 |---|---|
-| 安装 git | ✅ 已装 **2.56.1**（`C:\Program Files\Git\cmd\git.exe`） |
-| 配置提交身份 | ✅ 仓库内 `user.name = Wayne Young`、`user.email = 1596813447@qq.com` |
-| 初始化仓库并首次提交 | ✅ commit `500cee7`，40 个文件、11.83 MB |
-| 验证提交内容 | ✅ 已 clone 到临时目录复核：无 `data/raw/`、无 `__pycache__`，`demo.html` 与 `web/index.html` 字节一致，无需数据即可通过 `tests/test_ids.py` |
-| 在 GitHub 建仓库 | ⬜ **需要你操作**（下面第 1 步） |
-| 推送到 GitHub | ⬜ **需要你的账号授权**（下面第 2 步） |
-| 开启 GitHub Pages | ⬜ 下面第 3 步 |
+| 安装 git | ✅ **2.56.1**（`C:\Program Files\Git\cmd\git.exe`） |
+| 配置提交身份 | ✅ `Wayne Young` / `1596813447@qq.com` |
+| 初始化仓库并提交 | ✅ 分支 `main`、2 个 commit、40 个文件、11.83 MB |
+| 验证提交内容 | ✅ 已 clone 复核：无 `data/raw/`、无 `__pycache__`、`demo.html` 与 `web/index.html` 字节一致 |
+| 在 GitHub 建仓库 | ⬜ **你来操作（第 1 步）** |
+| 推送 | ⬜ **你来执行（第 2 步）** —— 需要浏览器登录授权，工具面板里做不了 |
+| 开启 GitHub Pages | ⬜ 第 3 步 |
 
 > 每次新开终端如果提示找不到 `git`，先执行：
 > `$env:Path = "C:\Program Files\Git\cmd;" + $env:Path`
-> 或者关掉终端重开（安装程序已把 git 写进系统 PATH，重开即可生效）。
+> 或者关掉终端重开（安装程序已写入系统 PATH）。
 
-### 第 1 步：在 GitHub 网页上建空仓库
+### 第 1 步：在 GitHub 网页上建空仓库（登录状态下的 30 秒操作）
 
 1. 打开 <https://github.com/new>
-2. Repository name：例如 `reference-brain`
-3. 选 **Public**（Pages 免费；Private 的 Pages 需要付费计划）
-4. **不要**勾选 “Add a README file / .gitignore / license”（仓库里已有）
-5. 点 Create repository，记下地址，形如 `https://github.com/<你>/reference-brain.git`
+2. **Repository name**：`reference-brain`（或你喜欢的名字）
+3. **Public** ← 必须，Pages 免费
+4. 下面三个复选框**全部不要勾**：Add a README / Add .gitignore / Choose a license
+5. 点 **Create repository**
 
-### 第 2 步：添加 remote 并推送
+创建成功后，页面会显示仓库地址，形如
+`https://github.com/<你的用户名>/reference-brain.git`
 
-把 `<你>` 和 `<仓库名>` 换成实际值：
+### 第 2 步：推送（一条命令）
+
+**在本机的普通 PowerShell 窗口里**操作（不要在 IDE 的工具面板里执行——那里禁用了交互式凭据提示）：
 
 ```powershell
 cd "E:\RESEARCH\projects\Brain Dynamic Simulation"
-git remote add origin https://github.com/<你>/<仓库名>.git
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish_to_github.ps1 -RepoUrl "你的用户名/reference-brain"
+```
+
+脚本会自动：检查 git → 确保分支为 `main` → 设置 `origin` → 推送 → 打印 Pages 设置步骤。首次推送会弹出浏览器，点授权即可（Git Credential Manager 已随 git 装好）。
+
+如果不想用脚本，等价的手动命令：
+
+```powershell
+cd "E:\RESEARCH\projects\Brain Dynamic Simulation"
+$env:Path = "C:\Program Files\Git\cmd;" + $env:Path
+git remote add origin https://github.com/<你的用户名>/reference-brain.git
 git push -u origin main
 ```
 
-首次推送会弹出浏览器让你登录 GitHub。**不要把 token 写进任何文件。**
-
-如果提示 `src refspec main does not match any`，说明当前分支名不是 main，执行 `git branch -M main` 再推。
-
-### 第 3 步：开启网页托管（GitHub Pages）
+### 第 3 步：开启 GitHub Pages
 
 仓库页面 → **Settings** → 左侧 **Pages** → Source 选 **Deploy from a branch** → Branch 选 **main**、文件夹选 **`/web`** → Save。
 
 约 1 分钟后网址为：
 
 ```
-https://<你>.github.io/<仓库名>/
+https://<你的用户名>.github.io/reference-brain/
 ```
 
 （本轮已用本地 HTTP 服务模拟过同样的托管方式：`200`、6.07 MB、0.27 s，页面与交互均正常。）
+
+### 推送失败的常见原因
+
+| 报错 | 原因与处理 |
+|---|---|
+| `Repository not found` | 第 1 步没做完，或用户名的拼写不对 |
+| `rejected … fetch first` | 建仓库时勾了 "Add a README"，远端已有提交。改用 `git pull --rebase origin main` 后再 `git push -u origin main`，或删掉仓库重建为空仓库 |
+| `could not read Username` / `terminal prompts disabled` | 在 IDE 工具面板里跑的。改用普通 PowerShell 窗口 |
+| `Failed to connect` / 超时 | 网络问题，重试；本机对 github.com 的访问偶发不稳 |
 
 ### 提交前请确认这几点
 
